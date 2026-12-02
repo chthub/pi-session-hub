@@ -18,6 +18,12 @@ let resizeObserver;
 let measureFrame;
 let scrollFrame;
 let exportingPdf = false;
+let navigationTrace = null;
+let navigationSequence = 0;
+let navigationJump = 0;
+let renderVersion = 0;
+let navigationErrors = 0;
+const navigationWrites = new Set();
 // Reuse one control so raw/rendered toolbar rebuilds preserve its pending state.
 const exportPdfButton = button("Export PDF", exportPdf);
 exportPdfButton.id = "export-pdf";
@@ -102,7 +108,71 @@ async function loadList(append = false) {
   }
 }
 
+// Capture geometry only, briefly after a navigation gesture. No message text,
+// titles, paths, search queries, keys typed by the user or session IDs are logged.
+function recordNavigationTrace(event, extra = {}) {
+  const trace = navigationTrace;
+  if (!trace || performance.now() - trace.start > 2100 || trace.count >= 80) return;
+  const viewer = $("viewer"), node = $(trace.target), row = outlineButtons.get(trace.target);
+  const pane = viewer.getBoundingClientRect();
+  const coordinateScale = messageCoordinateScale();
+  const target = node ? messageRect(node, coordinateScale) : null;
+  const rowRect = row?.getBoundingClientRect();
+  const toolbar = document.querySelector(".transcript-toolbar")?.getBoundingClientRect();
+  const content = viewer.querySelector(".transcript-content");
+  const expected = (toolbar?.height || 0) + 16;
+  const focused = document.activeElement;
+  const number = value => Number.isFinite(value) ? Math.round(value * 1000) / 1000 : null;
+  const metrics = {
+    scrollTop: viewer.scrollTop, scrollHeight: viewer.scrollHeight, clientHeight: viewer.clientHeight,
+    scrollMax: viewer.scrollHeight - viewer.clientHeight, paneTop: pane.top, paneHeight: pane.height, paneWidth: pane.width,
+    toolbarTop: toolbar?.top, toolbarHeight: toolbar?.height, toolbarBottom: toolbar?.bottom,
+    targetTop: target?.top, targetHeight: target?.height, targetOffset: target ? target.top - pane.top : null,
+    rawTargetTop: node?.getBoundingClientRect().top, messageCoordinateScale: coordinateScale,
+    expectedOffset: expected, alignmentError: target ? target.top - pane.top - expected : null,
+    cachedTargetTop: positions.find(position => position.id === trace.target)?.top,
+    outlineScrollTop: $("outline-items").scrollTop, rowTop: rowRect?.top, rowBottom: rowRect?.bottom,
+    contentHeight: content?.getBoundingClientRect().height,
+    contentPaddingBottom: content ? parseFloat(getComputedStyle(content).paddingBottom) : null,
+    viewerPaddingBottom: parseFloat(getComputedStyle(viewer).paddingBottom),
+    innerWidth, innerHeight, devicePixelRatio, visualScale: window.visualViewport?.scale,
+    outerScrollTop: document.documentElement.scrollTop,
+    viewerZoom: parseFloat(getComputedStyle(viewer).zoom),
+    messageZoom: $("transcript-messages") ? parseFloat(getComputedStyle($("transcript-messages")).zoom) : null,
+    renderVersion, ...extra,
+  };
+  const entry = {
+    version: 1, sequence: ++navigationSequence, jump: trace.jump, elapsedMs: number(performance.now() - trace.start),
+    event, target: trace.target, active: activeUser, zoom, raw, trusted: trace.trusted, fonts: document.fonts.status,
+    focus: focused === node ? "target" : focused?.closest("#outline") ? "outline" : focused === viewer ? "viewer" : "other",
+    metrics: Object.fromEntries(Object.entries(metrics).map(([key, value]) => [key, number(value)])),
+  };
+  trace.count++;
+  const pending = transport.navigationTrace(selected, entry).catch(() => { navigationErrors++; });
+  navigationWrites.add(pending);
+  pending.finally(() => navigationWrites.delete(pending));
+}
+function beginNavigationTrace(id, event, trusted, extra = {}) {
+  if (!transport.navigationTrace) return;
+  recordNavigationTrace("superseded");
+  const trace = { target: id, jump: ++navigationJump, start: performance.now(), count: 0, trusted, pendingPointer: event === "pointerdown" };
+  navigationTrace = trace;
+  recordNavigationTrace(event, extra);
+  const sample = event => { if (navigationTrace === trace) recordNavigationTrace(event); };
+  requestAnimationFrame(() => { sample("frame-1"); requestAnimationFrame(() => sample("frame-2")); });
+  for (const delay of [100, 500, 1500]) setTimeout(() => sample(`delay-${delay}`), delay);
+}
+async function copyNavigationLog() {
+  try {
+    await Promise.all([...navigationWrites]);
+    await transport.copyNavigationLog(selected);
+    notice(navigationErrors ? "Navigation log copied; some diagnostic writes failed." : "Navigation log copied. No transcript text is included.");
+  } catch (error) { notice(`Unable to copy navigation log: ${error.message}`, true); }
+}
+
 function clearOutline(message = t("选择会话后显示目录", "Select a session to show its outline")) {
+  recordNavigationTrace("clear");
+  navigationTrace = null;
   resizeObserver?.disconnect();
   cancelAnimationFrame(measureFrame);
   cancelAnimationFrame(scrollFrame);
@@ -124,7 +194,7 @@ function renderOutline() {
   const filtered = users.filter(user => user.text.toLocaleLowerCase().includes(query));
   const fragment = document.createDocumentFragment();
   for (const user of filtered) {
-    const row = button(undefined, () => jumpToUser(user.id), "outline-item");
+    const row = button(undefined, event => jumpToUser(user.id, event), "outline-item");
     row.dataset.target = user.id;
     row.title = t(`第 ${user.ordinal} 条用户消息 · 对话消息 #${user.index + 1}\n${preview(user.text, 600)}`, `User message ${user.ordinal} · Transcript message #${user.index + 1}\n${preview(user.text, 600)}`);
     row.setAttribute("aria-label", t(`第 ${user.ordinal} 条用户消息：${preview(user.text)}`, `User message ${user.ordinal}: ${preview(user.text)}`));
@@ -159,6 +229,18 @@ function setActiveUser(id, reveal = true) {
   $("previous-user").disabled = index <= 0;
   $("next-user").disabled = index < 0 || index >= users.length - 1;
   if (changed && reveal) revealInPanel(row, $("outline-items"));
+  if (changed) recordNavigationTrace("active-user");
+}
+// Chromium versions differ on whether rects inside CSS zoom are already in
+// viewport pixels. Measure a clipped ruler at the same zoom instead of assuming
+// a version-specific convention or repeatedly scrolling to converge.
+function messageCoordinateScale() {
+  const height = $("transcript-coordinate-probe")?.getBoundingClientRect().height;
+  return height > 0 ? 1000 * (zoom / 100) / height : 1;
+}
+function messageRect(node, scale = messageCoordinateScale()) {
+  const rect = node.getBoundingClientRect();
+  return new DOMRect(rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale);
 }
 function toolbarHeight() { return document.querySelector(".transcript-toolbar")?.getBoundingClientRect().height || 0; }
 function trackReadingPosition() {
@@ -177,33 +259,62 @@ function trackReadingPosition() {
   }
   setActiveUser(positions[low].id);
 }
+function updateNavigationSpace() {
+  const viewer = $("viewer");
+  const content = viewer.querySelector(".transcript-content");
+  const last = users.length && $(users[users.length - 1].id);
+  if (!content || !last) return;
+  // Keep enough unscaled space after the final question for it to reach the
+  // same top offset as any other question, even in short/zoomed-out sessions.
+  const current = parseFloat(content.style.paddingBottom) || 0;
+  const tail = content.getBoundingClientRect().bottom - messageRect(last).top - current;
+  const bottom = parseFloat(getComputedStyle(viewer).paddingBottom) || 0;
+  const needed = Math.max(0, viewer.clientHeight - toolbarHeight() - 16 - tail - bottom);
+  if (Math.abs(current - needed) > 0.5) content.style.paddingBottom = `${needed}px`;
+}
 function measurePositions() {
+  updateNavigationSpace();
   const viewer = $("viewer");
   const top = viewer.getBoundingClientRect().top;
-  positions = users.map(user => ({ id: user.id, top: $(user.id).getBoundingClientRect().top - top + viewer.scrollTop }));
+  const scale = messageCoordinateScale();
+  positions = users.map(user => ({ id: user.id, top: messageRect($(user.id), scale).top - top + viewer.scrollTop }));
   trackReadingPosition();
+  recordNavigationTrace("measure");
 }
 function scheduleMeasure() {
   cancelAnimationFrame(measureFrame);
   measureFrame = requestAnimationFrame(measurePositions);
 }
-function jumpToUser(id) {
+function jumpToUser(id, event) {
+  if (!navigationTrace?.pendingPointer || navigationTrace.target !== id || performance.now() - navigationTrace.start > 1500) {
+    beginNavigationTrace(id, "jump", Boolean(event?.isTrusted));
+  } else {
+    navigationTrace.pendingPointer = false;
+    recordNavigationTrace("jump");
+  }
   const node = $(id);
   if (!node) return;
+  updateNavigationSpace();
+  recordNavigationTrace("after-space");
   const viewer = $("viewer");
-  const top = node.getBoundingClientRect().top - viewer.getBoundingClientRect().top + viewer.scrollTop - toolbarHeight() - 16;
+  const top = messageRect(node).top - viewer.getBoundingClientRect().top + viewer.scrollTop - toolbarHeight() - 16;
+  recordNavigationTrace("before-scroll", { requestedTop: Math.max(0, top) });
   viewer.scrollTo({ top: Math.max(0, top), behavior: "instant" });
+  recordNavigationTrace("after-scroll");
   node.focus({ preventScroll: true });
+  recordNavigationTrace("after-focus");
   setActiveUser(id);
+  recordNavigationTrace("after-active");
 }
 function captureReadingPosition() {
-  const top = $("viewer").getBoundingClientRect().top + toolbarHeight();
-  const node = Array.from(document.querySelectorAll(".message")).find(item => item.getBoundingClientRect().bottom > top);
-  return node ? { id: node.id, offset: node.getBoundingClientRect().top - $("viewer").getBoundingClientRect().top } : null;
+  const top = $("viewer").getBoundingClientRect().top + toolbarHeight() + 16;
+  const scale = messageCoordinateScale();
+  const node = Array.from(document.querySelectorAll(".message")).find(item => messageRect(item, scale).bottom > top);
+  return node ? { id: node.id, offset: messageRect(node, scale).top - $("viewer").getBoundingClientRect().top } : null;
 }
 function restoreReadingPosition(reading) {
   const node = reading && $(reading.id);
-  if (node) $("viewer").scrollTop += node.getBoundingClientRect().top - $("viewer").getBoundingClientRect().top - reading.offset;
+  if (node) $("viewer").scrollTop += messageRect(node).top - $("viewer").getBoundingClientRect().top - reading.offset;
 }
 function readZoom() {
   try {
@@ -218,11 +329,13 @@ function updateZoomControls() {
 }
 function setZoom(value) {
   if (value === zoom) return;
+  recordNavigationTrace("zoom");
   const reading = captureReadingPosition();
   zoom = value;
   try { localStorage.setItem("session-hub-zoom", String(zoom)); } catch {}
   $("transcript-messages").style.zoom = String(zoom / 100);
   updateZoomControls();
+  updateNavigationSpace();
   restoreReadingPosition(reading);
   scheduleMeasure();
 }
@@ -287,6 +400,7 @@ function renderDetail(restore = null) {
   // still starts with every tool-output group collapsed.
   const openGroups = new Set(restore ? Array.from(document.querySelectorAll(".message-tool[open]")).map(node => node.id) : []);
   clearOutline();
+  renderVersion++;
   const viewer = $("viewer");
   viewer.replaceChildren();
   const content = element("div", undefined, "transcript-content");
@@ -339,6 +453,12 @@ function renderDetail(restore = null) {
     }
     actions.append(control);
   }
+  if (transport.copyNavigationLog) {
+    const copyLog = button("Copy navigation log", copyNavigationLog);
+    copyLog.id = "copy-navigation-log";
+    copyLog.title = "Copy recent jump diagnostics (no transcript text)";
+    actions.append(copyLog);
+  }
   toolbar.append(element("span", t("对话正文", "Transcript"), "transcript-count"), actions);
   content.append(toolbar);
   // CSS zoom scales the messages like browser zoom while the toolbar keeps
@@ -346,6 +466,15 @@ function renderDetail(restore = null) {
   const messages = element("div", undefined, "transcript-messages");
   messages.id = "transcript-messages";
   messages.style.zoom = String(zoom / 100);
+  // Zero-sized clip prevents the ruler from changing wrapping or scroll range.
+  const probeClip = element("div");
+  probeClip.setAttribute("aria-hidden", "true");
+  probeClip.style.cssText = "position:absolute;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none";
+  const probe = element("div");
+  probe.id = "transcript-coordinate-probe";
+  probe.style.cssText = "height:1000px;width:0;margin:0;padding:0;border:0";
+  probeClip.append(probe);
+  messages.append(probeClip);
   content.append(messages);
   for (let index = 0; index < detail.messages.length; index++) {
     const message = detail.messages[index];
@@ -376,12 +505,13 @@ function renderDetail(restore = null) {
   $("outline-filter").disabled = !users.length;
   renderOutline();
   setActiveUser(users[0]?.id || null, false);
+  updateNavigationSpace();
   restoreReadingPosition(restore);
-  resizeObserver = new ResizeObserver(scheduleMeasure);
+  resizeObserver = new ResizeObserver(() => { recordNavigationTrace("resize"); scheduleMeasure(); });
   resizeObserver.observe(content);
   resizeObserver.observe(viewer);
   scheduleMeasure();
-  document.fonts.ready.then(scheduleMeasure);
+  document.fonts.ready.then(() => { recordNavigationTrace("fonts"); scheduleMeasure(); });
 }
 async function openSession(uid) {
   const version = ++detailVersion;
@@ -410,12 +540,26 @@ async function openSession(uid) {
 }
 $("viewer").addEventListener("scroll", () => {
   if (scrollFrame) return;
-  scrollFrame = requestAnimationFrame(() => { scrollFrame = null; trackReadingPosition(); });
+  scrollFrame = requestAnimationFrame(() => { scrollFrame = null; trackReadingPosition(); recordNavigationTrace("viewer-scroll"); });
 }, { passive: true });
-$("viewer").addEventListener("toggle", scheduleMeasure, true);
+$("viewer").addEventListener("toggle", () => { recordNavigationTrace("toggle"); scheduleMeasure(); }, true);
+$("outline-items").addEventListener("pointerdown", event => {
+  const row = event.target.closest(".outline-item");
+  if (!row) return;
+  beginNavigationTrace(row.dataset.target, "pointerdown", event.isTrusted, { pointerX: event.clientX, pointerY: event.clientY });
+}, true);
+$("outline-items").addEventListener("scroll", () => recordNavigationTrace("outline-scroll"), { passive: true });
+for (const [type, label] of [["wheel", "wheel"], ["touchstart", "touch"], ["pointerdown", "pointer"]]) {
+  $("viewer").addEventListener(type, () => recordNavigationTrace(label), { passive: true, capture: true });
+}
+$("viewer").addEventListener("keydown", event => {
+  if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) recordNavigationTrace("key-scroll");
+});
+window.addEventListener("error", event => recordNavigationTrace("error", { errorLine: event.lineno, errorColumn: event.colno }));
+window.addEventListener("unhandledrejection", () => recordNavigationTrace("unhandled-rejection"));
 $("outline-filter").addEventListener("input", renderOutline);
-$("previous-user").addEventListener("click", () => { const index = users.findIndex(user => user.id === activeUser); if (index > 0) jumpToUser(users[index - 1].id); });
-$("next-user").addEventListener("click", () => { const index = users.findIndex(user => user.id === activeUser); if (index >= 0 && index + 1 < users.length) jumpToUser(users[index + 1].id); });
+$("previous-user").addEventListener("click", event => { const index = users.findIndex(user => user.id === activeUser); if (index > 0) jumpToUser(users[index - 1].id, event); });
+$("next-user").addEventListener("click", event => { const index = users.findIndex(user => user.id === activeUser); if (index >= 0 && index + 1 < users.length) jumpToUser(users[index + 1].id, event); });
 $("sidebar-toggle").addEventListener("click", () => setSidebar(document.body.dataset.sidebar !== "open"));
 $("sidebar-backdrop").addEventListener("click", () => { setSidebar(false); $("sidebar-toggle").focus(); });
 document.addEventListener("keydown", event => {

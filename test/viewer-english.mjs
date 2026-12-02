@@ -34,7 +34,8 @@ let clipboardFails = false, missingSession = false, dropRequests = false, pdfFai
 const pdfWorkspace = path.join(temp, "workspace");
 fs.mkdirSync(pdfWorkspace);
 let lastReadOptions;
-const confirmations = [], terminals = [], responses = [], exceptions = [], requests = [], hostRequests = [];
+const confirmations = [], terminals = [], responses = [], exceptions = [], requests = [], hostRequests = [], navigationLogs = [];
+let clipboardText;
 class Uri {
   constructor(fsPath) { this.fsPath = fsPath; this.scheme = "file"; }
   static joinPath(uri, ...parts) { return new Uri(path.join(uri.fsPath, ...parts)); }
@@ -47,6 +48,10 @@ const vscode = {
   Uri, ViewColumn: { Active: 1 }, ProgressLocation: { Notification: 15 },
   workspace: { workspaceFolders: [{ uri: new Uri(pdfWorkspace) }] },
   window: {
+    createOutputChannel(name, options) {
+      assert.equal(name, "Session Hub Navigation"); assert.equal(options.log, true);
+      return { info(line) { navigationLogs.push(JSON.parse(line)); }, dispose() {} };
+    },
     async withProgress(options, callback) {
       assert.equal(options.title, "Exporting conversation as PDF…");
       if (pdfFails) throw new Error("Synthetic PDF export failure");
@@ -73,7 +78,7 @@ const vscode = {
     createTerminal(options) { terminals.push(options); return { show() {} }; },
   },
   commands: { async executeCommand() { throw new Error("Synthetic file open failure"); } },
-  env: { clipboard: { async writeText() { if (clipboardFails) throw new Error("Synthetic clipboard failure"); } } },
+  env: { clipboard: { async writeText(value) { if (clipboardFails) throw new Error("Synthetic clipboard failure"); clipboardText = value; } } },
 };
 const synthetic = {
   uid: "pi:synthetic", nativeId: "synthetic", harness: "pi", title: "Synthetic session",
@@ -273,6 +278,104 @@ try {
   await evaluate('document.querySelector("#refresh").click()');
   await wait('document.querySelector("#notice").textContent === "Refresh failed: Synthetic refresh failure"');
   check("resume, clipboard and refresh failures are visible and English", (await generatedChinese()).length === 0);
+  // Exercise actual outline clicks with a long transcript and two short final
+  // questions: the scroll limit must not prevent either from reaching the top.
+  await evaluate(`(() => {
+    detail.messages = Array.from({length: 36}, (_, index) => ({
+      role: index % 2 ? "assistant" : "user",
+      text: "Navigation fixture " + index,
+      html: "<p>Navigation fixture " + index + "</p>" + (index % 2 ? "<p>Long reply for scrolling.</p>".repeat(12) : ""),
+    }));
+    detail.messages.push(...["Penultimate question", "Final question"].map(text => ({role: "user", text, html: "<p>" + text + "</p>"})));
+    raw = false; setZoom(100); renderDetail();
+  })()`);
+  const settleNavigation = 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))';
+  // Reproduce the recorded VS Code geometry: zoomed descendants report
+  // viewport rects divided by their CSS zoom, while scrollTop stays unscaled.
+  // Keep the original browser API for independent physical-position checks.
+  await evaluate(`window.navigationPhysicalRect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      const rect = window.navigationPhysicalRect.call(this);
+      const messages = this.closest("#transcript-messages");
+      if (!window.navigationUnscaledRects || !messages) return rect;
+      const scale = Number(messages.style.zoom) || 1;
+      return new DOMRect(rect.x / scale, rect.y / scale, rect.width / scale, rect.height / scale);
+    };`);
+  for (const geometry of ["native", "unscaled"]) {
+    await evaluate(`window.navigationUnscaledRects = ${geometry === "unscaled"}`);
+    for (const width of [1280, 760, 390]) {
+      await cdp("Emulation.setDeviceMetricsOverride", { width, height: 840, deviceScaleFactor: 1, mobile: false });
+      for (const level of [50, 100, 125, 200]) {
+        for (const rawMode of [false, true]) {
+          await evaluate(`raw = ${rawMode}; renderDetail(); setZoom(${level}); ${settleNavigation}`);
+          for (const index of [19, 18, 7, 0, 12, 19]) {
+            await evaluate(`revealInPanel(document.querySelectorAll(".outline-item")[${index}], document.querySelector("#outline-items")); ${settleNavigation}`);
+            const point = await evaluate(`(() => { const rect = document.querySelectorAll(".outline-item")[${index}].getBoundingClientRect(); return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2}; })()`);
+            await cdp("Input.dispatchMouseEvent", {type: "mousePressed", button: "left", clickCount: 1, ...point});
+            await cdp("Input.dispatchMouseEvent", {type: "mouseReleased", button: "left", clickCount: 1, ...point});
+            await evaluate(settleNavigation);
+            const landing = await evaluate(`(() => {
+              const row = document.querySelectorAll(".outline-item")[${index}];
+              const target = document.getElementById(row.dataset.target);
+              const pane = document.querySelector("#viewer");
+              return {
+                offset: window.navigationPhysicalRect.call(target).top - window.navigationPhysicalRect.call(pane).top,
+                expected: toolbarHeight() + 16,
+                current: row.getAttribute("aria-current"),
+                focused: document.activeElement === target,
+                outerScroll: document.documentElement.scrollTop,
+              };
+            })()`);
+            assert.ok(Math.abs(landing.offset - landing.expected) < 2 && landing.current === "location" && landing.focused && landing.outerScroll === 0,
+              `outline click ${index} at ${width}px / ${level}% / raw=${rawMode} / ${geometry} rects: ${JSON.stringify(landing)}`);
+          }
+          check(`outline clicks align every selected question at the top: ${width}px / ${level}% / raw=${rawMode} / ${geometry} rects`, true);
+        }
+      }
+    }
+  }
+  // Reading anchors must also remain in physical pixels across zoom and
+  // rendered/raw rebuilds under the recorded coordinate convention.
+  await evaluate(`raw = false; renderDetail(); setZoom(125); document.querySelectorAll(".outline-item")[7].click(); ${settleNavigation}`);
+  const readingTop = await evaluate('window.navigationPhysicalRect.call(document.querySelectorAll(".message-user")[7]).top');
+  const readingAnchor = await evaluate('captureReadingPosition()');
+  await evaluate(`setZoom(150); ${settleNavigation}`);
+  const zoomedTop = await evaluate('window.navigationPhysicalRect.call(document.querySelectorAll(".message-user")[7]).top');
+  check(`zoom preserves the physical reading anchor with unscaled rects: ${JSON.stringify({readingAnchor, readingTop, zoomedTop})}`, Math.abs(zoomedTop - readingTop) < 2);
+  await evaluate(`document.querySelector(".toolbar-actions button").click(); ${settleNavigation}`);
+  check("raw toggle preserves the physical reading anchor and outline with unscaled rects", await evaluate(`Math.abs(window.navigationPhysicalRect.call(document.querySelectorAll(".message-user")[7]).top - ${readingTop}) < 2 && document.querySelectorAll(".outline-item")[7].getAttribute("aria-current") === "location"`));
+  await evaluate(`document.querySelectorAll(".outline-item")[19].click(); ${settleNavigation}`);
+  await evaluate('Element.prototype.getBoundingClientRect = window.navigationPhysicalRect');
+  await wait('navigationWrites.size === 0');
+  check("trusted mouse gestures and each jump stage automatically reach the persistent host log",
+    navigationLogs.some(entry => entry.event === "pointerdown" && entry.trusted) &&
+    ["jump", "before-scroll", "after-scroll", "after-focus", "after-active", "frame-1", "frame-2"].every(event => navigationLogs.some(entry => entry.event === event)));
+  // Deliberately move the pane after a successful jump to verify that the log
+  // distinguishes a correct initial landing from later displacement.
+  await evaluate('document.querySelector("#viewer").scrollTop -= 100');
+  await wait('navigationWrites.size === 0');
+  await evaluate('new Promise(resolve => setTimeout(resolve, 1600))');
+  await wait('navigationWrites.size === 0');
+  check("delayed snapshots expose post-jump drift", navigationLogs.some(entry => entry.event === "delay-1500" && Math.abs(entry.metrics.alignmentError) > 50));
+  clipboardFails = false;
+  await evaluate('document.querySelector("#copy-navigation-log").click()');
+  await wait('document.querySelector("#notice").textContent.startsWith("Navigation log copied.")');
+  const diagnostic = JSON.parse(clipboardText);
+  check("one-click log export is bounded and contains geometry without authored text or session paths",
+    diagnostic.format === "session-hub-navigation-v1" && diagnostic.entries.length === 500 &&
+    diagnostic.entries.every(entry => entry.version === 1 && typeof entry.metrics.scrollTop === "number") &&
+    !["Navigation fixture", "Final question", "pi:synthetic", temp, "supersecret"].some(text => clipboardText.includes(text)));
+  const sample = diagnostic.entries.at(-1);
+  for (const badTrace of [
+    {...sample, text: "private message"}, {...sample, metrics: {scrollTop: Infinity}},
+    {...sample, metrics: {text: "private message"}}, {...sample, target: "/private/path"},
+  ]) {
+    const {time: _time, panel: _panel, ...trace} = badTrace;
+    englishError(() => parseViewerRequest({type: "sessionHub.request", id: 1, operation: "navigationTrace", uid: synthetic.uid, trace}, synthetic.uid));
+  }
+  check("diagnostic protocol rejects authored strings, arbitrary paths and non-finite coordinates", true);
+  await cdp("Emulation.clearDeviceMetricsOverride");
+  await evaluate('setZoom(100); raw = false; openSession("pi:synthetic")');
   missingSession = true;
   await evaluate('openSession("pi:synthetic")');
   check("PDF export is not offered without a readable transcript toolbar", await evaluate('!document.querySelector("#export-pdf")'));

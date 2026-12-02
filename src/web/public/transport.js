@@ -68,18 +68,20 @@
         this.pending.clear();
       });
     }
-    request(operation, uid, linkId) {
+    request(operation, uid, linkId, trace) {
       const id = ++this.sequence;
       return new Promise((resolve, reject) => {
         const timeout = setTimeout(() => { this.pending.delete(id); reject(new Error(t("扩展响应超时，请重新打开会话", "The extension timed out. Reopen the session."))); }, 120000);
         this.pending.set(id, { resolve, reject, timeout });
-        this.vscode.postMessage({ type: "sessionHub.request", id, operation, ...(uid ? { uid } : {}), ...(linkId ? { linkId } : {}) });
+        this.vscode.postMessage({ type: "sessionHub.request", id, operation, ...(uid ? { uid } : {}), ...(linkId ? { linkId } : {}), ...(trace ? { trace } : {}) });
       });
     }
     status() { return this.request("status"); }
     getSession(uid) { return this.request("getSession", uid); }
     openLink(uid, linkId) { return this.request("openLink", uid, linkId); }
     exportPdf(uid) { return this.request("exportPdf", uid); }
+    navigationTrace(uid, trace) { return this.request("navigationTrace", uid, undefined, trace); }
+    copyNavigationLog(uid) { return this.request("copyNavigationLog", uid); }
     refresh() { return this.request("refresh"); }
   }
   window.sessionHubTransport = document.body.dataset.host === "vscode" ? new VscodeTransport() : new HttpTransport();

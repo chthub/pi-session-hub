@@ -27,6 +27,7 @@ export function viewerHtml(template: string, uid: string, cspSource: string, non
 
 export class SessionViewer implements vscode.Disposable {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
+  private navigationLog?: vscode.LogOutputChannel;
   constructor(private readonly service: SessionHubService, private readonly extensionUri: vscode.Uri,
     private readonly resume: (uid: string) => Promise<void>, private readonly refresh: () => Promise<unknown>) {}
 
@@ -45,6 +46,9 @@ export class SessionViewer implements vscode.Disposable {
     this.panels.set(uid, panel);
     const disposables: vscode.Disposable[] = [];
     let links = new SessionLinks(null);
+    // A random panel identifier correlates clicks without logging session UIDs.
+    const diagnosticPanel = randomBytes(6).toString("hex");
+    const navigationEntries: unknown[] = [];
     disposables.push(panel.webview.onDidReceiveMessage(async (value: unknown) => {
       const id = value && typeof value === "object" ? (value as { id?: unknown }).id : undefined;
       if (!Number.isSafeInteger(id) || Number(id) < 1) return;
@@ -77,6 +81,23 @@ export class SessionViewer implements vscode.Disposable {
             response.result = await exportSessionPdf(detail, this.extensionUri);
             break;
           }
+          case "navigationTrace": {
+            const entry = { time: new Date().toISOString(), panel: diagnosticPanel, ...request.trace! };
+            navigationEntries.push(entry);
+            if (navigationEntries.length > 500) navigationEntries.shift();
+            this.navigationLog ??= vscode.window.createOutputChannel("Session Hub Navigation", { log: true });
+            this.navigationLog.info(JSON.stringify(entry));
+            response.result = { ok: true };
+            break;
+          }
+          case "copyNavigationLog": {
+            await vscode.env.clipboard.writeText(JSON.stringify({
+              format: "session-hub-navigation-v1", vscode: vscode.version, node: process.version,
+              platform: process.platform, entries: navigationEntries,
+            }, null, 2));
+            response.result = { ok: true };
+            break;
+          }
           case "refresh": response.result = await this.refresh(); break;
           case "resume": await this.resume(uid); response.result = { ok: true }; break;
           case "copyId": {
@@ -103,5 +124,6 @@ export class SessionViewer implements vscode.Disposable {
   dispose(): void {
     for (const panel of [...this.panels.values()]) panel.dispose();
     this.panels.clear();
+    this.navigationLog?.dispose();
   }
 }
