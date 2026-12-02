@@ -30,7 +30,7 @@ const starColor = manifest.contributes.colors.find(color => color.id === "sessio
 check("star color supplies dark/light/high-contrast defaults without changing user settings",
   ["dark", "light", "highContrast", "highContrastLight"].every(theme => /^#[a-f0-9]{6}$/i.test(starColor.defaults[theme])));
 check("untrusted/virtual workspaces cannot launch runtimes", manifest.capabilities.untrustedWorkspaces.supported === false && manifest.capabilities.virtualWorkspaces === false);
-check("compiled entry and shared media are packaged locally", fs.existsSync(path.join(root, manifest.main)) && ["index.html", "style.css", "app.js", "transport.js", "katex/katex.min.css"].every(file => fs.existsSync(path.join(root, "dist/media", file))));
+check("compiled entry, index worker and shared media are packaged locally", fs.existsSync(path.join(root, manifest.main)) && fs.existsSync(path.join(root, "dist/indexWorker.cjs")) && ["index.html", "style.css", "app.js", "transport.js", "katex/katex.min.css"].every(file => fs.existsSync(path.join(root, "dist/media", file))));
 for (const request of [
   { type: "sessionHub.request", id: 1, operation: "getSession", path: "/etc/passwd" },
   { type: "sessionHub.request", id: 1, operation: "getSession", uid: "pi:elsewhere" },
@@ -146,8 +146,14 @@ class Uri {
 }
 class TreeItem { constructor(label, collapsibleState) { this.label = label; this.collapsibleState = collapsibleState; } }
 const commands = new Map(), panels = [], terminals = [], errors = [], settingUpdates = [], environmentPicks = [], confirmations = [];
-const openedFiles = [], pdfBrowserLaunches = [], progressMessages = [], pdfFolderPrompts = [];
+const openedFiles = [], pdfBrowserLaunches = [], progressMessages = [], pdfFolderPrompts = [], indexLog = [];
 let pickedPdfFolder, pickedPdfDirectory;
+let refreshGate;
+function pauseRefresh() {
+  let release;
+  refreshGate = new Promise(resolve => { release = resolve; });
+  return () => { refreshGate = undefined; release(); };
+}
 const decorationProviders = new Set();
 let sidebarDensity = "comfortable", configurationChanged, clipboard, tree, view, workspaceChanged, confirmation = "Resume in terminal", pickedProfile = "default", pickedTarget, pickedCwd, extension;
 const newSessionPicks = [];
@@ -167,7 +173,16 @@ const vscode = {
     registerFileDecorationProvider(provider) { tree = provider; decorationProviders.add(provider); return new Disposable(() => decorationProviders.delete(provider)); },
     registerWebviewViewProvider(id, provider) { assert.equal(id, "sessionHub.sessions"); view = provider; return new Disposable(() => { view = undefined; }); },
     createTreeView() { throw new Error("the two-line sidebar must not create a single-line native tree"); },
-    async withProgress(options, callback) { progressMessages.push(options); return callback(); },
+    async withProgress(options, callback) {
+      progressMessages.push(options);
+      if (options.title === "Refresh Session Index" && refreshGate) await refreshGate;
+      return callback({ report() {} });
+    },
+    createOutputChannel(name, options) {
+      assert.equal(name, "Session Hub Index"); assert.equal(options.log, true);
+      const write = message => indexLog.push(message);
+      return { info: write, warn: write, dispose() {} };
+    },
     async showWarningMessage(message) { confirmations.push(message); return confirmation; },
     async showQuickPick(items, options) {
       if (items[0]?.target) { newSessionPicks.push({ items, options }); return items.find(item => item.target.id === pickedTarget); }
@@ -253,12 +268,22 @@ try {
   };
   module._compile(fs.readFileSync(entry, "utf8"), entry);
   extension = module.exports;
+  let resumeScan = pauseRefresh();
   await extension.activate(context);
   check("compiled activation uses core without HTTP server or detached launcher", errors.length === 0 && tree && commands.size === 8);
   let sidebar = mountSidebar(), sidebarId = 0;
   const sidebarRequest = (action, fields = {}) => sidebar.webview.send({ type: "sessionHub.sidebar", id: ++sidebarId, action, ...fields });
   const sidebarState = () => sidebar.webview.responses.findLast(response => response.type === "sessionHub.sidebar.state");
   await sidebarRequest("ready");
+  check("activation returns on a fresh home while the first index build is still pending",
+    sidebarState().status === "Building session index…" && sidebarState().groups.every(group => !group.total));
+  const firstRefresh = commands.get("sessionHub.refresh")();
+  resumeScan();
+  const firstScan = await firstRefresh;
+  check("the packaged worker builds the index and a concurrent refresh joins the same scan",
+    firstScan.total > 0 && sidebarState().groups.some(group => group.total > 0) && !sidebarState().status &&
+    progressMessages.filter(options => options.title === "Refresh Session Index").length === 1 &&
+    indexLog.some(entry => entry.startsWith("Refresh stage: finalize")));
   check("sidebar loads local assets under strict CSP, without HTTP or transcript content",
     sidebar.webview.options.localResourceRoots[0].fsPath === path.join(root, "media") &&
     sidebar.webview.html.includes("connect-src 'none'") && sidebar.webview.html.includes("script-src 'nonce-") &&
@@ -734,11 +759,20 @@ try {
   disposeExtension();
   vscode.workspace.workspaceFolders = [{ uri: new Uri(path.join(temp, "restarted-workspace")) }];
   context = makeContext();
+  resumeScan = pauseRefresh();
   await extension.activate(context);
   check("globalState stars survive extension restart in a different workspace", item(pi.session.uid).contextValue === "sessionStarred" && item(claude.session.uid).contextValue === "sessionStarred");
   sidebar = mountSidebar(); await sidebarRequest("ready");
   assertPinnedGroups();
-  check("existing saved stars are pinned on the first render after extension restart", true);
+  check("the first sidebar render shows cached sessions with stars before refresh starts",
+    !sidebarState().status && sidebarState().groups.some(group => group.sessions.some(row => row.uid === pi.session.uid && row.starred)));
+  const cachedAction = await sidebarRequest("copyId", { uid: pi.session.uid });
+  check("cached rows are usable and index startup logs contain timings without user data",
+    !cachedAction.error && clipboard === pi.session.uid && indexLog.at(-1).startsWith("Cached session list ready after ") &&
+    !indexLog.join("\n").includes(home) && !indexLog.join("\n").includes(pi.session.uid));
+  const warmRefresh = commands.get("sessionHub.refresh")();
+  resumeScan();
+  await warmRefresh;
   check("saved stars regain their theme color after refresh/workspace changes/restart",
     tree.provideFileDecoration(item(pi.session.uid).resourceUri)?.color.id === "sessionHub.starredForeground" &&
     tree.provideFileDecoration(item(claude.session.uid).resourceUri)?.color.id === "sessionHub.starredForeground");
@@ -755,6 +789,7 @@ try {
   context = makeContext();
   await extension.activate(context);
   check("unstar also persists across restart without clearing other stars", item(pi.session.uid).contextValue === "session" && item(claude.session.uid).contextValue === "sessionStarred");
+  await commands.get("sessionHub.refresh")();
   disposeExtension();
   const corruptState = JSON.stringify({ "sessionHub.starredSessionUids.v1": { invalid: true } });
   fs.writeFileSync(stateFile, corruptState);
@@ -764,6 +799,7 @@ try {
   check("corrupt saved star state reports an error but does not prevent browsing", errors.length === errorsBeforeCorrupt + 1 && errors.at(-1).includes("Could not load starred sessions") && items().length > 0);
   await commands.get("sessionHub.star")(item(pi.session.uid));
   check("corrupt storage is never silently overwritten by a star command", fs.readFileSync(stateFile, "utf8") === corruptState && errors.at(-1).includes("existing data has not been overwritten"));
+  await commands.get("sessionHub.refresh")();
 
 } finally {
   disposeExtension();

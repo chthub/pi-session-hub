@@ -52,7 +52,7 @@ export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.FileDe
   constructor(private readonly service: SessionHubService, private readonly roots: () => string[],
     private readonly extensionUri: vscode.Uri, private readonly stars: SessionStars) {}
 
-  async reload(): Promise<void> {
+  async reload(): Promise<number> {
     // Scope AFTER pagination, so an old current-project session isn't hidden
     // by more recent history from an unrelated project.
     const sessions: ExternalSession[] = [];
@@ -65,6 +65,7 @@ export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.FileDe
     this.decorationUids = new Map(sessions.map(session => [sessionResource(session.uid).toString(), session.uid]));
     this.decorationsChanged.fire(undefined);
     await this.setSearch(this.requestedSearch.text, this.requestedSearch.searchScope, this.requestedSearch.harness);
+    return sessions.length;
   }
   /** Query every index page before grouping/pinning/slicing sidebar results.
    * Newer requests always win, including searches racing an index refresh. */

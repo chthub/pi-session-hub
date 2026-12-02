@@ -10,15 +10,23 @@ import { SessionStars } from "./sessionStars.ts";
 import { SessionViewer } from "./sessionViewer.ts";
 import { SessionSidebar } from "./sessionSidebar.ts";
 import { TerminalLauncher } from "./terminalLauncher.ts";
+import { refreshIndexInWorker } from "./indexRefresh.ts";
+import type { ScanResult } from "../../src/index/scan.ts";
 
-let service: SessionHubService | undefined;
+let shutdown: (() => void) | undefined;
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  const hub = new SessionHubService({ home: os.homedir() });
-  service = hub;
+  const start = performance.now();
+  const home = os.homedir();
+  const lifetime = new AbortController();
+  const hub = new SessionHubService({ home, refreshIndex: options => refreshIndexInWorker(home, options, lifetime.signal) });
+  const dispose = () => { lifetime.abort(); hub.close(); };
+  shutdown = dispose;
+  const log = vscode.window.createOutputChannel("Session Hub Index", { log: true });
+  log.info("Extension activation started");
   const stars = new SessionStars(context.globalState);
   try { stars.load(); }
   catch (error) {
-    await vscode.window.showErrorMessage(redact(`Session Hub: Could not load starred sessions: ${error instanceof Error ? error.message : String(error)}`));
+    void vscode.window.showErrorMessage(redact(`Session Hub: Could not load starred sessions: ${error instanceof Error ? error.message : String(error)}`));
   }
   const tree = new SessionTree(hub, () => workspaceDirs(), context.extensionUri, stars);
   const launcher = new TerminalLauncher();
@@ -62,13 +70,35 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
     launcher.startNew(target.target, cwd);
   };
-  let refreshing: Promise<unknown> | undefined;
-  const refresh = (): Promise<unknown> => {
-    if (!refreshing) refreshing = Promise.resolve(vscode.window.withProgress({ location: { viewId: "sessionHub.sessions" }, title: "Refresh Session Index" }, async () => {
-      const result = await hub.refresh();
-      await tree.reload();
-      view.message = result.errors.length ? redact(`Some sources could not be read: ${result.errors.map(e => `${e.harness}: ${e.message}`).join("; ")}`) : undefined;
-      return result;
+  let cached: Promise<number> | undefined;
+  let hasCachedSessions = false;
+  let refreshing: Promise<ScanResult> | undefined;
+  const refresh = (): Promise<ScanResult> => {
+    if (!refreshing) refreshing = Promise.resolve(vscode.window.withProgress({ location: { viewId: "sessionHub.sessions" }, title: "Refresh Session Index" }, async progress => {
+      // Let the initial cache read finish even if Refresh is clicked during activation.
+      await cached?.catch(() => {});
+      if (lifetime.signal.aborted) throw new Error("Session Hub is closed");
+      view.message = hasCachedSessions ? "Refreshing session index…" : "Building session index…";
+      const started = performance.now();
+      log.info("Index refresh started");
+      try {
+        const result = await hub.refresh({ onProgress: event => {
+          if (event.message) progress.report({ message: event.message });
+          log.info(`Refresh stage: ${event.message ?? event.phase} (+${Math.round(performance.now() - started)} ms)`);
+        } });
+        if (lifetime.signal.aborted) return result;
+        hasCachedSessions = (await tree.reload()) > 0;
+        if (lifetime.signal.aborted) return result;
+        view.message = result.errors.length ? redact(`Some sources could not be read: ${result.errors.map(e => `${e.harness}: ${e.message}`).join("; ")}`) : undefined;
+        log.info(`Index refresh finished in ${Math.round(performance.now() - started)} ms: ${result.total} sessions, ${result.added} added, ${result.updated} updated, ${result.removed} removed, ${result.errors.length} source errors`);
+        return result;
+      } catch (error) {
+        if (!lifetime.signal.aborted) {
+          log.warn(`Index refresh failed after ${Math.round(performance.now() - started)} ms`);
+          view.message = redact(`Could not refresh the session index: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        throw error;
+      }
     })).finally(() => { refreshing = undefined; });
     return refreshing;
   };
@@ -83,7 +113,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       try { return await handler(value); }
       catch (error) { await vscode.window.showErrorMessage(redact(`Session Hub: ${error instanceof Error ? error.message : String(error)}`)); }
     });
-  context.subscriptions.push({ dispose: () => hub.close() }, tree, view, viewer,
+  context.subscriptions.push({ dispose }, log, tree, view, viewer,
     vscode.window.registerFileDecorationProvider(tree),
     vscode.window.registerWebviewViewProvider("sessionHub.sessions", view),
     command("sessionHub.search", () => view.toggleSearch()),
@@ -95,10 +125,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command("sessionHub.unstar", value => tree.setStarred(uidFrom(value), false)),
     command("sessionHub.copyId", value => copyId(uidFrom(value))),
     vscode.workspace.onDidChangeWorkspaceFolders(() => tree.rescope()));
-  try { await hub.init(); await refresh(); }
-  catch (error) {
+  try {
+    cached = tree.reload();
+    const count = await cached;
+    if (lifetime.signal.aborted) return;
+    hasCachedSessions = count > 0;
+    log.info(`Cached session list ready after ${Math.round(performance.now() - start)} ms: ${count} sessions`);
+    view.message = hasCachedSessions ? undefined : "Building session index…";
+    // Do not make activation (and thus webview resolution) wait for the scan.
+    void refresh().catch(() => { /* The sidebar already reports refresh failures. */ });
+  } catch (error) {
+    if (lifetime.signal.aborted) return;
+    log.warn(`Could not read the cached session list after ${Math.round(performance.now() - start)} ms`);
     view.message = redact(`Could not read the session index: ${error instanceof Error ? error.message : String(error)}`);
-    await vscode.window.showErrorMessage(view.message);
+    void vscode.window.showErrorMessage(view.message);
   }
 }
-export function deactivate(): void { service?.close(); service = undefined; }
+export function deactivate(): void { shutdown?.(); shutdown = undefined; }

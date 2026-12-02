@@ -9,6 +9,8 @@ await fs.rm(path.join(root, "dist"), { recursive: true, force: true });
 await build({ entryPoints: [path.join(root, "src/extension.ts")], outfile: path.join(root, "dist/extension.cjs"),
   bundle: true, platform: "node", format: "cjs", target: "node22", external: ["vscode"],
   nodePaths: [path.join(root, "node_modules")], alias: { katex: require.resolve("katex"), "markdown-it": require.resolve("markdown-it") }, sourcemap: true });
+await build({ entryPoints: [path.join(root, "src/indexWorker.ts")], outfile: path.join(root, "dist/indexWorker.cjs"),
+  bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: true });
 const media = path.join(root, "dist/media");
 await fs.mkdir(media, { recursive: true });
 for (const file of ["index.html", "app.js", "transport.js", "style.css"]) {

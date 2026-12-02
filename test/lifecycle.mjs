@@ -8,7 +8,7 @@ import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url);
 const { SessionHubService } = await jiti.import("../src/core/service.ts");
-const { openIndex, querySessions, rowToSession, upsertSessions, SCHEMA_VERSION } = await jiti.import("../src/index/db.ts");
+const { openIndex, pruneOrphanedSearch, querySessions, rowToSession, upsertSessions, SCHEMA_VERSION } = await jiti.import("../src/index/db.ts");
 const { indexDbPath } = await jiti.import("../src/security.ts");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "hub-lifecycle-"));
 // Prime node:sqlite through the project's warning-suppressing loader.
@@ -86,15 +86,26 @@ try {
     assert.equal(querySessions(dirty, { text: "orphanneedle" }).length, 0);
     assert.equal(querySessions(dirty, { text: "orphanneedle", searchScope: "user" }).length, 0);
     const live = rowToSession(dirty.db.get("SELECT * FROM sessions WHERE uid = 'pi:live'"));
-    // REPLACE will allocate rowid 43; an orphan can already occupy that rowid.
     dirty.db.run("INSERT INTO search(rowid,uid,body) VALUES (43,'missing-next','orphanneedle')");
     dirty.db.run("INSERT INTO search_scopes(rowid,uid,user_text) VALUES (43,'missing-next','orphanneedle')");
     upsertSessions(dirty, [{ ...live, searchText: "liveneedle", searchScopes: { user: "liveneedle" } }]);
-    assert.equal(querySessions(dirty, { text: "liveneedle" })[0]?.uid, live.uid);
-    assert.equal(querySessions(dirty, { text: "liveneedle", searchScope: "user" })[0]?.uid, live.uid);
-    assert.equal(querySessions(dirty, { text: "orphanneedle" }).length, 0);
+    assert.equal(dirty.db.get("SELECT rowid FROM sessions WHERE uid = 'pi:live'").rowid, 42, "updates must preserve rowid");
+    const next = { ...live, uid: "pi:next", nativeId: "next", searchText: "nextneedle", searchScopes: { user: "nextneedle" } };
+    upsertSessions(dirty, [next]);
+    assert.equal(dirty.db.get("SELECT rowid FROM sessions WHERE uid = 'pi:next'").rowid, 43, "inserts replace any orphan at the reused rowid");
+    for (const searchScope of [undefined, "user"]) {
+      assert.equal(querySessions(dirty, { text: "liveneedle", searchScope })[0]?.uid, live.uid);
+      assert.equal(querySessions(dirty, { text: "nextneedle", searchScope })[0]?.uid, next.uid);
+      assert.equal(querySessions(dirty, { text: "orphanneedle", searchScope }).length, 0);
+    }
+    dirty.db.run("INSERT INTO search(rowid,uid,body) VALUES (44,'pi:live','orphanneedle')");
+    dirty.db.run("INSERT INTO search_scopes(rowid,uid,user_text) VALUES (44,'pi:live','orphanneedle')");
+    pruneOrphanedSearch(dirty);
+    for (const table of ["search", "search_scopes"]) {
+      assert.equal(dirty.db.get(`SELECT count(*) as n FROM ${table}`).n, 2, "maintenance removes stale documents even for live UIDs");
+    }
   } finally { dirty.close(); }
-  console.log("PASS deferred FTS orphans cannot match unrelated reused rowids or block session upserts");
+  console.log("PASS stable rowids support targeted FTS updates and deferred orphan repair");
 
   // Recreate a legacy schema and let independent JS threads initialize it at
   // once. SQLite, not a service-local promise, must serialize the migrations.

@@ -151,8 +151,11 @@ export async function openIndex(dbPath: string): Promise<IndexHandle | null> {
 /** Repair legacy/interrupted-write orphans during index maintenance, never on
  * open. Normal upserts and removals already delete their own FTS rows by UID. */
 export function pruneOrphanedSearch(handle: IndexHandle): void {
-  exec(handle.db, "DELETE FROM search WHERE uid NOT IN (SELECT uid FROM sessions)");
-  exec(handle.db, "DELETE FROM search_scopes WHERE uid NOT IN (SELECT uid FROM sessions)");
+  for (const table of ["search", "search_scopes"]) {
+    exec(handle.db, `DELETE FROM ${table} WHERE NOT EXISTS (
+      SELECT 1 FROM sessions s WHERE s.rowid = ${table}.rowid AND s.uid = ${table}.uid
+    )`);
+  }
 }
 
 /** Run a batch of writes inside one transaction. */
@@ -258,11 +261,19 @@ export function ftsBody(session: ExternalSession): string {
 export function upsertSessions(handle: IndexHandle, sessions: ExternalSession[]): void {
   const now = new Date().toISOString();
   for (const s of sessions) {
-    exec(handle.db,
-      `INSERT OR REPLACE INTO sessions
+    // Keep the SQLite rowid stable on update. FTS can then replace one document
+    // by rowid; the UNINDEXED UID would require scanning every FTS document.
+    const rowid = handle.db.get<{ rowid: number }>(
+      `INSERT INTO sessions
         (uid, harness, native_id, path, title, created_at, updated_at, cwd, repo, model,
          message_count, tool_count, preview, fidelity, mtime_ms, size, indexed_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT (uid) DO UPDATE SET harness = excluded.harness, native_id = excluded.native_id,
+         path = excluded.path, title = excluded.title, created_at = excluded.created_at,
+         updated_at = excluded.updated_at, cwd = excluded.cwd, repo = excluded.repo, model = excluded.model,
+         message_count = excluded.message_count, tool_count = excluded.tool_count, preview = excluded.preview,
+         fidelity = excluded.fidelity, mtime_ms = excluded.mtime_ms, size = excluded.size, indexed_at = excluded.indexed_at
+       RETURNING rowid`,
       [
         s.uid,
         s.harness,
@@ -282,7 +293,8 @@ export function upsertSessions(handle: IndexHandle, sessions: ExternalSession[])
         s.size,
         now,
       ],
-    );
+    )?.rowid;
+    if (typeof rowid !== "number") throw new Error("Session upsert did not return a rowid");
 
     exec(handle.db, "DELETE FROM files WHERE uid = ?", [s.uid]);
     for (const p of s.fidelity.filesChanged ?? []) {
@@ -292,35 +304,31 @@ export function upsertSessions(handle: IndexHandle, sessions: ExternalSession[])
       exec(handle.db, "INSERT INTO files (uid, path, kind) VALUES (?,?,?)", [s.uid, p, "read"]);
     }
 
-    const rowid = handle.db.get<{ rowid: number }>(
-      "select rowid from sessions where uid = ?",
-      [s.uid],
-    )?.rowid;
-    if (typeof rowid === "number") {
-      // Remove this UID's previous row and any orphan occupying the new rowid.
-      // SQLite can reuse a deleted session's rowid before maintenance runs.
-      exec(handle.db, "DELETE FROM search_scopes WHERE rowid = ? OR uid = ?", [rowid, s.uid]);
-      exec(handle.db, "INSERT INTO search_scopes (rowid, uid, user_text, conversation_text, all_text) VALUES (?,?,?,?,?)", [
-        rowid, s.uid, s.searchScopes?.user ?? "", s.searchScopes?.conversation ?? "",
-        // All includes identifying metadata, but not legacy searchText/preview:
-        // those can contain text whose role is no longer recoverable.
-        [s.searchScopes?.all, s.title, s.repo, s.cwd, s.model, s.harness, s.nativeId].filter(Boolean).join("\n"),
-      ]);
-      exec(handle.db, "DELETE FROM search WHERE rowid = ? OR uid = ?", [rowid, s.uid]);
-      exec(handle.db, "INSERT INTO search (rowid, uid, title, body) VALUES (?,?,?,?)", [
-        rowid,
-        s.uid,
-        s.title ?? "",
-        ftsBody(s),
-      ]);
-    }
+    // Also removes an orphan if SQLite reused a deleted session's rowid.
+    exec(handle.db, "DELETE FROM search_scopes WHERE rowid = ?", [rowid]);
+    exec(handle.db, "INSERT INTO search_scopes (rowid, uid, user_text, conversation_text, all_text) VALUES (?,?,?,?,?)", [
+      rowid, s.uid, s.searchScopes?.user ?? "", s.searchScopes?.conversation ?? "",
+      // All includes identifying metadata, but not legacy searchText/preview:
+      // those can contain text whose role is no longer recoverable.
+      [s.searchScopes?.all, s.title, s.repo, s.cwd, s.model, s.harness, s.nativeId].filter(Boolean).join("\n"),
+    ]);
+    exec(handle.db, "DELETE FROM search WHERE rowid = ?", [rowid]);
+    exec(handle.db, "INSERT INTO search (rowid, uid, title, body) VALUES (?,?,?,?)", [
+      rowid,
+      s.uid,
+      s.title ?? "",
+      ftsBody(s),
+    ]);
   }
 }
 
 export function removeSessions(handle: IndexHandle, uids: string[]): void {
   for (const uid of uids) {
-    exec(handle.db, "DELETE FROM search WHERE uid = ?", [uid]);
-    exec(handle.db, "DELETE FROM search_scopes WHERE uid = ?", [uid]);
+    const rowid = handle.db.get<{ rowid: number }>("SELECT rowid FROM sessions WHERE uid = ?", [uid])?.rowid;
+    if (typeof rowid === "number") {
+      exec(handle.db, "DELETE FROM search WHERE rowid = ?", [rowid]);
+      exec(handle.db, "DELETE FROM search_scopes WHERE rowid = ?", [rowid]);
+    }
     exec(handle.db, "DELETE FROM files WHERE uid = ?", [uid]);
     exec(handle.db, "DELETE FROM sessions WHERE uid = ?", [uid]);
   }

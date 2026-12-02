@@ -22,7 +22,12 @@ export class SessionHubService {
   private detecting?: ReturnType<AdapterRegistry["detectAll"]>;
   private closed = false;
 
-  constructor(private readonly options: { home: string; registry?: AdapterRegistry }) {
+  constructor(private readonly options: {
+    home: string;
+    registry?: AdapterRegistry;
+    // Hosts with a shared UI thread can run the scan on a separate SQLite connection.
+    refreshIndex?: (options: ScanOptions) => Promise<ScanResult>;
+  }) {
     this.registry = options.registry ?? new AdapterRegistry(options.home);
   }
 
@@ -67,7 +72,7 @@ export class SessionHubService {
     }
     this.refreshingForce = Boolean(options.force);
     this.refreshingLimit = options.maxPerHarness ?? Infinity;
-    this.refreshing = scan(this.index!, this.registry, options)
+    this.refreshing = (this.options.refreshIndex?.(options) ?? scan(this.index!, this.registry, options))
       .then(result => { this.report = result; this.detecting = undefined; return result; })
       .finally(() => {
         this.refreshing = undefined;

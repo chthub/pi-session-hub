@@ -188,6 +188,7 @@ export async function scan(
     done++;
   }
 
+  opts.onProgress?.({ phase: "finalize", done, total: adapters.length });
   // Only an uncapped, complete listing is evidence of deletion. Partial or
   // failed scans can add/update rows, but must preserve all undiscovered rows.
   const stale = handle.db
