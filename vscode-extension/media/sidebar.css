@@ -67,6 +67,10 @@ button:focus-visible, summary:focus-visible, input:focus-visible, select:focus-v
   border-color: var(--focus); background: var(--vscode-list-inactiveSelectionBackground, var(--hover)); color: var(--foreground);
 }
 .filter-icon { width: 16px; height: 16px; object-fit: contain; }
+@media (max-width: 240px) {
+  .search-controls { margin-inline: 6px; padding-inline: 7px; }
+  .harness-filters { gap: 2px; }
+}
 .scope-field label { flex: none; color: var(--muted); font-size: 11px; }
 .search-controls select { flex: 1; height: 28px; padding: 3px 4px; font-size: 11px; background: var(--vscode-dropdown-background, var(--surface)); color: var(--vscode-dropdown-foreground, var(--foreground)); }
 #search-summary { margin: 7px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }

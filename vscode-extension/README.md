@@ -1,6 +1,18 @@
 # Session Hub · VS Code Remote SSH
 
-在 VS Code 编辑器标签页里阅读 Pi、Claude Code、Codex、OpenCode、Crush、JCode 的历史会话，并在原生集成终端中继续。
+在 VS Code 编辑器标签页里阅读 Pi、Claude Code、Codex、OpenCode、Crush、JCode、Antigravity 的历史会话，并在支持时从原生集成终端继续。
+
+## 导入 Antigravity 历史
+
+打开 Session Hub 后，扩展会从 `~/.gemini/antigravity-cli/conversations/`、`~/.gemini/antigravity/conversations/` 和 `~/.gemini/antigravity-ide/conversations/` 自动导入已有会话，每 15 秒检查一次来源变化。有新会话或历史有更新时，列表会自动刷新。Remote SSH 时，扩展检查的是远程宿主上的会话。
+
+- 优先显示原生会话标题。导入器从 `conversation_summaries.db` 的临时副本读取标题和父子关系，隐藏已标记的子代理。同一个会话 ID 下的多次压缩仍显示为一条会话。原生标题不可用时，显示首条可恢复的提问。
+- 默认列表按工作区分组。选择 **Antigravity** 后，可跨文件夹查看所有主会话，也可直接输入原生标题搜索。分组不影响继续会话时使用的原始目录。
+- 在扩展宿主安装一次 [agy-reader](https://github.com/mjacobs/agy-reader)（放在 `~/.local/bin` 或 `PATH`），可导入支持的 `.db` / `.pb` 和工具记录。扩展直接调用离线导出，无需手动运行命令或常驻同步进程。
+- 如果工具无法完整导出 SQLite 会话，扩展尝试只读取已知格式的提问和回复，阅读页会标明 **text-only recovery**。支持已存在的 `<会话 ID>.trajectory.json`。
+- 离线导入使用私有临时副本，生成的 JSON 保存在 `~/.pi/agent/pi-session-hub/antigravity-exports/`。扩展不会修改 Antigravity 的原始会话库，不会上传对话。
+
+从搜索面板选择 **Antigravity**，可筛选会话并搜索提问、回复及已恢复的工具记录（模型请求的工具调用和 shell 活动）。有明确本地工作区的 CLI 会话，在同目录原始会话文件仍存在时可用 `agy --conversation <id>` 继续；IDE 会话可以阅读和搜索。只要 `agy` 在 `PATH` 上，侧栏 **+** 就可启动新的 CLI 会话，无需预先导入。
 
 ## 构建与安装
 
@@ -16,7 +28,7 @@ npm run package --prefix vscode-extension
 然后：
 
 1. 用 Remote SSH 连接 Linux 服务器，打开项目目录。
-2. 在扩展面板中执行 **Install from VSIX…**，选择生成的 `pi-session-hub-vscode-0.1.0.vsix`，确认安装位置是远程 SSH 主机。
+2. 在扩展面板中执行 **Install from VSIX…**，选择生成的 `pi-session-hub-vscode-0.1.2.vsix`，确认安装位置是远程 SSH 主机。
 3. 打开 Activity Bar 的 **Session Hub** → **Session History**。两行卡片按 **Current Project**、**Unassigned**、**Other Projects** 分组，支持多根工作区。第一行完整用于标题，第二行显示工具、时间和星标按钮。长标题省略显示，悬停可查看全文。
 4. 点击会话，在编辑器标签页阅读 Markdown、数学公式、分组工具活动；右侧目录可按用户消息跳转，工具栏可切换原文。
 5. 点击 **Resume in terminal**，确认命令后进入原生 Pi / Claude 等 CLI 的 TUI。右键菜单也可继续或复制带 harness 前缀的会话 ID。
@@ -27,7 +39,7 @@ npm run package --prefix vscode-extension
 
 扩展生成的菜单、提示、阅读页工具栏、目录和工具活动标签统一使用英文；用户的会话标题、正文、工具原始内容和配置名称保留原文。独立 HTTP Web Viewer 的默认中文界面不变。
 
-侧栏标题栏从左到右为 **Search Sessions**（放大镜）、**New Session**（+）、**Refresh Index**。搜索面板默认收起，点击放大镜后，搜索框上方显示一排 harness 图标（Pi、Claude Code、Codex、OpenCode、Crush、JCode），点击立即只展示该 harness 的会话，搜索也仅在所选 harness 内进行；最左侧 **All harnesses** 恢复全部。图标悬停显示名称，当前选择有高亮边框，支持键盘操作。下方是搜索框和 **Search in** 范围选择：**User prompts**（默认）、**User + assistant**、**All content, including tools**。输入后自动搜索，切换范围立即重新检索；Enter 立即搜索，Escape 清空关键词。再次点击放大镜或面板内的 × 会收起并清空关键词和 harness 筛选，避免隐藏的条件继续过滤列表。搜索结果保留项目分组、星标和分页；匹配分组自动展开，清空后恢复原折叠状态。面板打开时，Webview 重建会恢复当前搜索和 harness 选择；刷新索引也会沿用当前条件。
+侧栏标题栏从左到右为 **Search Sessions**（放大镜）、**New Session**（+）、**Refresh Index**。搜索面板默认收起，点击放大镜后，搜索框上方显示一排 harness 图标（Pi、Claude Code、Codex、OpenCode、Crush、JCode、Antigravity），点击立即只展示该 harness 的会话，搜索也仅在所选 harness 内进行；最左侧 **All harnesses** 恢复全部。图标悬停显示名称，当前选择有高亮边框，支持键盘操作。下方是搜索框和 **Search in** 范围选择：**User prompts**（默认）、**User + assistant**、**All content, including tools**。输入后自动搜索，切换范围立即重新检索；Enter 立即搜索，Escape 清空关键词。再次点击放大镜或面板内的 × 会收起并清空关键词和 harness 筛选，避免隐藏的条件继续过滤列表。搜索结果保留星标和分页。单选 **Antigravity** 时合并所有项目，其他筛选保留项目分组。匹配分组自动展开，清空后恢复原折叠状态。面板打开时，Webview 重建会恢复当前搜索和 harness 选择；刷新索引也会沿用当前条件。
 
 搜索基于本地、有大小上限的索引摘要，不是无损全文检索；长会话未保留的中间内容可能搜不到。「仅用户提问」不会因会话标题、项目路径、assistant 回复或嵌在用户记录中的工具输出而命中。扩大范围不会上传历史，也不会在每次输入时重新读取全部源文件。升级后首次刷新会自动重建搜索摘要，可能比平时刷新慢。
 
@@ -44,7 +56,7 @@ PDF 导出需要扩展宿主所在机器安装 Chrome、Chromium 或 Edge；自�
 更新同版本安装包时，可在 Remote SSH 终端执行以下命令，然后运行 `Developer: Reload Window`：
 
 ```bash
-code --install-extension vscode-extension/pi-session-hub-vscode-0.1.0.vsix --force
+code --install-extension vscode-extension/pi-session-hub-vscode-0.1.2.vsix --force
 ```
 
 悬停会话或通过键盘聚焦时显示星标按钮；加星标后，彩色实心星标始终可见。再次点击取消星标。星标按钮不会打开正文或触发重新扫描，已有星标也会自动恢复。按钮支持 Tab 聚焦和空格/Enter 操作。

@@ -2,7 +2,7 @@
   "name": "pi-session-hub-vscode",
   "displayName": "Session Hub",
   "description": "Browse local coding-agent history and resume in native terminals, including over Remote SSH.",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "publisher": "chthub",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/chthub/pi-session-hub" },

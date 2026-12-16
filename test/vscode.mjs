@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { createJiti } from "jiti";
 import { buildToolHome } from "./fixtures/tool-home.mjs";
+import { writeAntigravityFixture } from "./fixtures/antigravity-home.mjs";
 const root = fileURLToPath(new URL("../vscode-extension/", import.meta.url));
 const jiti = createJiti(import.meta.url);
 const { parseViewerRequest } = await jiti.import("../vscode-extension/src/protocol.ts");
@@ -58,6 +59,7 @@ function files(dir) { return fs.readdirSync(dir, { withFileTypes: true }).flatMa
 for (const file of files(home).filter(file => /\.jsonl?$/.test(file))) {
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll("/srv/work/acme-api", project));
 }
+const antigravity = writeAntigravityFixture(home, { cwd: project });
 const longPrompt = "用户提出的长问题与任务背景".repeat(8);
 const piSource = files(path.join(home, ".pi", "agent", "sessions")).find(file => file.endsWith(".jsonl"));
 // Synthetic report path and prose: never embed real project/session content.
@@ -314,8 +316,8 @@ try {
   check("tree scopes current project and labels sessions with harness + recency", currentItems.length >= 4 && currentItems.every(item => item.description.includes(" · ")));
   check("unscoped sessions remain visible", tree.getChildren(groups.find(group => group.scope === "unscoped")).some(item => item.session.harness === "crush"));
   const allItems = groups.flatMap(group => tree.getChildren(group));
-  check("all six harnesses have their own light/dark SVG tree icons",
-    new Set(allItems.map(item => item.session.harness)).size === 6 &&
+  check("all seven harnesses have their own light/dark SVG tree icons",
+    new Set(allItems.map(item => item.session.harness)).size === 7 &&
     allItems.every(item => ["light", "dark"].every(theme =>
       item.iconPath[theme].fsPath === path.join(root, "media/harness", theme, item.session.harness + ".svg") &&
       fs.readFileSync(item.iconPath[theme].fsPath, "utf8").includes("<svg"))));
@@ -425,7 +427,7 @@ try {
   // environment, no argv, workspace folder as cwd.
   const bin = path.join(temp, "bin with spaces");
   fs.mkdirSync(bin);
-  for (const name of ["pi", "claude"]) fs.writeFileSync(path.join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
+  for (const name of ["pi", "claude", "agy"]) fs.writeFileSync(path.join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
   fs.writeFileSync(path.join(bin, "codex"), "not executable", { mode: 0o644 });
   const savedPath = process.env.PATH;
   process.env.PATH = [bin, "relative-bin"].join(path.delimiter);
@@ -441,13 +443,18 @@ try {
     await commands.get("sessionHub.newSession")();
     const offered = newSessionPicks.at(-1).items.map(item => item.target.id);
     check("new session offers PATH executables only, Pi once per environment",
-      offered.join() === "pi:default,pi:research,pi:team,claude-code" && terminals.length === terminalCount);
+      offered.join() === "pi:default,pi:research,pi:team,claude-code,antigravity" && terminals.length === terminalCount);
     pickedTarget = "claude-code";
     await commands.get("sessionHub.newSession")();
     check("new Claude session starts a blank CLI in the workspace folder without resume argv or confirmation",
       terminals.length === terminalCount + 1 && terminals.at(-1).shown && terminals.at(-1).options.shellPath === path.join(bin, "claude") &&
       terminals.at(-1).options.shellArgs.length === 0 && terminals.at(-1).options.cwd === project &&
       terminals.at(-1).options.env === undefined && terminals.at(-1).options.name.includes("New session"));
+    pickedTarget = "antigravity";
+    await commands.get("sessionHub.newSession")();
+    check("new Antigravity session starts agy in the workspace without resume argv",
+      terminals.at(-1).options.shellPath === path.join(bin, "agy") && terminals.at(-1).options.cwd === project &&
+      terminals.at(-1).options.shellArgs.length === 0);
     pickedTarget = "pi:team";
     await commands.get("sessionHub.newSession")();
     check("new Pi session passes the chosen environment explicitly",
@@ -523,10 +530,10 @@ try {
   check("harness icons sit above the search field and use packaged light/dark assets",
     sidebar.webview.html.indexOf('id="search-harness"') < sidebar.webview.html.indexOf('id="search"') &&
     !sidebar.webview.html.includes('src="harness/') &&
-    ["pi", "claude-code", "codex", "opencode", "crush", "jcode"].every(harness =>
+    ["pi", "claude-code", "codex", "opencode", "crush", "jcode", "antigravity"].every(harness =>
       sidebar.webview.html.includes(`data-harness="${harness}"`) &&
       ["light", "dark"].every(theme => sidebar.webview.html.includes(`/harness/${theme}/${harness}.svg`))));
-  for (const harness of ["pi", "claude-code", "codex", "opencode", "crush", "jcode"]) {
+  for (const harness of ["pi", "claude-code", "codex", "opencode", "crush", "jcode", "antigravity"]) {
     assert.ok(!(await sidebarRequest("search", { text: "", searchScope: "user", harness })).error);
     const expected = tree.sessions.filter(session => session.harness === harness);
     assert.ok(expected.length > 0);
@@ -534,6 +541,23 @@ try {
     assert.ok(sidebarRows().every(row => row.harness === harness));
   }
   check("selecting any harness immediately filters the list without a search keyword", true);
+  const originalAgyRows = tree.sessions;
+  try {
+    const row = originalAgyRows.find(session => session.uid === antigravity.uid);
+    const other = { ...row, uid: "antigravity:other", title: "Named Offline Discussion", model: "example-model-high",
+      cwd: "/outside-workspace", repo: null };
+    tree.sessions = [...originalAgyRows, other];
+    await sidebarRequest("search", { text: "", searchScope: "user", harness: "antigravity" });
+    assert.deepEqual(sidebarState().groups.map(g => g.label), ["Antigravity · All Projects"]);
+    assert.deepEqual(sidebarRows().map(s => s.uid), [antigravity.uid, other.uid]);
+    for (const harness of ["", "antigravity"]) {
+      await sidebarRequest("search", { text: "named offline discussion", searchScope: "user", harness });
+      assert.deepEqual(sidebarRows().map(s => [s.uid, s.model]), [[other.uid, other.model]]);
+    }
+    check("Antigravity filter combines folders and native titles match even in default search", true);
+  } finally { tree.sessions = originalAgyRows; }
+  await sidebarRequest("search", { text: "gravityreplyneedle", searchScope: "conversation", harness: "antigravity" });
+  assert.deepEqual(sidebarRows().map(row => row.uid), [antigravity.uid]);
   for (const [harness, expected] of [["pi", [pi.session.uid]], ["claude-code", []], ["", [pi.session.uid]]]) {
     await sidebarRequest("search", { text: "scopeuserneedle", searchScope: "user", harness });
     assert.deepEqual(sidebarRows().map(row => row.uid), expected);
@@ -800,6 +824,16 @@ try {
   await commands.get("sessionHub.star")(item(pi.session.uid));
   check("corrupt storage is never silently overwritten by a star command", fs.readFileSync(stateFile, "utf8") === corruptState && errors.at(-1).includes("existing data has not been overwritten"));
   await commands.get("sessionHub.refresh")();
+  await commands.get("sessionHub.open")(antigravity.uid);
+  const agPanel = panels.at(-1);
+  const agDetail = await agPanel.webview.send({ type: "sessionHub.request", id: 1, operation: "getSession", uid: antigravity.uid });
+  check("Antigravity opens in the packaged transcript viewer with Markdown and tool activity",
+    agDetail.result.harness === "antigravity" && agDetail.result.messages.some(message => message.html.includes("<code>return 503</code>")) &&
+    agDetail.result.messages.some(message => message.role === "toolResult" && message.text.includes("gravityresultneedle")));
+  await commands.get("sessionHub.resume")(antigravity.uid);
+  check("Antigravity CLI resume uses verified argv and source workspace in a native terminal",
+    terminals.at(-1).options.shellPath === "agy" && terminals.at(-1).options.cwd === project &&
+    terminals.at(-1).options.shellArgs.join() === ["--conversation", antigravity.data.cascadeId].join());
 
 } finally {
   disposeExtension();

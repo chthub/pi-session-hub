@@ -15,7 +15,7 @@
 
 `pi-session-hub` shares one local core across three hosts: the Pi terminal hub, an independent Web Viewer, and a VS Code workspace extension.
 
-- **See every agent in one list**: Pi, Claude Code, Codex, OpenCode, Crush and JCode sessions, each row labelled with its harness, project, model and recency.
+- **See every agent in one list**: Pi, Claude Code, Codex, OpenCode, Crush, JCode and Antigravity sessions, each row labelled with its harness, project, model and recency.
 - **Continue work that started elsewhere**: press `Enter` and the selected session's conversation is loaded into the current chat as a tiered, budgeted context package, so the next thing you type already has it.
 - **Read without spending tokens**: `v` opens the recovered transcript in a read-only terminal viewer. Browser and VS Code viewers add Markdown and `$...$` / `$$...$$` math rendering, user-message navigation and grouped tool activity.
 - **Reopen the original tool when you want to**: `n` runs the session's own resume command, with the exact command and its verification basis shown before anything is launched.
@@ -45,7 +45,7 @@ Press **Alt+R** inside Pi to browse, search and continue sessions without leavin
 | Runtime dependencies | `jiti`, `markdown-it`, `katex`; SQLite + FTS5 uses built-in `node:sqlite` |
 | Pi entrypoints | `./extensions/session-hub.ts` |
 | Standalone CLI | `pi-session-hub-web` (`npm run web` from a checkout) |
-| VS Code extension | `vscode-extension/`, version `0.1.0`; VS Code `1.99+`, workspace/Remote SSH host |
+| VS Code extension | `vscode-extension/`, version `0.1.2`; VS Code `1.99+`, workspace/Remote SSH host |
 | Pi environment configuration | User-only `~/.pi/agent/pi-session-hub/config.json` |
 | Supported harnesses | 6 |
 | Package image | [assets/session-hub.png](https://raw.githubusercontent.com/Gateton/pi-session-hub/main/assets/session-hub.png) |
@@ -161,7 +161,7 @@ npm run package --prefix vscode-extension
 ```
 
 1. Connect to the Linux server with VS Code Remote SSH and open your project.
-2. Use **Install from VSIX…** to install `vscode-extension/pi-session-hub-vscode-0.1.0.vsix` on the **remote SSH host**.
+2. Use **Install from VSIX…** to install `vscode-extension/pi-session-hub-vscode-0.1.2.vsix` on the **remote SSH host**.
 3. Open **Session Hub** in the Activity Bar. The sidebar groups current-project, unscoped and other-project history; multi-root workspaces are supported. `sessionHub.sidebar.density` selects **comfortable** (default: title above, time below) or **compact** (one 24px row with a short time label). Official harness icons sit beside the title. Unstarred rows reveal their star button on hover or keyboard focus; starred rows retain a colored, filled star and are pinned above ordinary sessions within their project group. Both sections retain newest-first order; unstar restores normal chronological placement. Pinning happens before sidebar pagination.
 4. Click a session to read it in an editor tab: Markdown, local KaTeX, user-message outline, raw/rendered toggle and grouped tool activity use the shared Web Viewer UI.
 5. Choose **Resume in terminal**, confirm, and continue in a native VS Code terminal running the original Pi/Claude/etc TUI. The source-backed cwd takes precedence; no session-store parent or workspace cwd is guessed.
@@ -189,7 +189,7 @@ virtual workspaces are not supported. The standalone browser mode and Pi
 To update an existing same-version VSIX, reinstall it with `--force` from the Remote SSH terminal, then reload the VS Code window:
 
 ```bash
-code --install-extension vscode-extension/pi-session-hub-vscode-0.1.0.vsix --force
+code --install-extension vscode-extension/pi-session-hub-vscode-0.1.2.vsix --force
 ```
 
 The Remote SSH workflow has also been manually tested. Automated extension tests
@@ -244,7 +244,7 @@ npm run web -- --port 43124
 ```
 
 When an installed version includes this CLI, use `pi-session-hub-web [--port 43123] [--no-open]`.
-No Pi process is required. Startup scans the same six harnesses and prints a URL
+No Pi process is required. Startup scans the same harnesses and prints a URL
 such as `http://127.0.0.1:43123/#token=...`. If `$BROWSER` is available (for example,
 in a VS Code/Cursor remote terminal), it asks that helper to open the full URL
 in your computer's external browser. Otherwise it prints manual instructions.
@@ -345,7 +345,7 @@ Press `?` inside the hub for this list.
 | `?` | Keyboard reference |
 | `Esc`, `q` | Close |
 
-Harness markers are plain Unicode, not emoji: `π` Pi, `✻` Claude Code, `⬡` Codex, `⌘` OpenCode, `❯` Crush, `◆` JCode. Set `PI_SESSION_HUB_ASCII=1` for plain ASCII markers on terminals whose font has no symbol coverage.
+Harness markers are plain Unicode, not emoji: `π` Pi, `✻` Claude Code, `⬡` Codex, `⌘` OpenCode, `❯` Crush, `◆` JCode, `△` Antigravity. Set `PI_SESSION_HUB_ASCII=1` for plain ASCII markers on terminals whose font has no symbol coverage.
 
 ## How much context `Enter` loads
 
@@ -391,9 +391,9 @@ Index writes stay under `~/.pi/agent/pi-session-hub/`; VS Code stars use extensi
 
 ### External sessions are never disguised as Pi sessions
 
-A Claude, Codex, OpenCode, Crush or JCode conversation is **never** converted into a Pi session file that pretends Pi created it. There are exactly two paths:
+An external conversation is **never** converted into a Pi session file that pretends Pi created it. There are exactly two paths:
 
-- **Native resume** (`n`): reopen the session in its own harness, using its own command. Every command states its verification basis in the confirmation dialog (`cli-help` means the flag is documented in that tool's own `--help`). All six harnesses have one. The single exception is Claude sub-agent transcripts, whose ids `claude --resume` does not accept, so the hub refuses rather than handing you a command that would fail.
+- **Native resume** (`n`): reopen the session in its own harness, using its own command. Every command states its verification basis in the confirmation dialog (`cli-help` means the flag is documented in that tool's own `--help`). Claude sub-agent transcripts and read-only Antigravity IDE exports cannot be resumed directly.
 - **Cross-harness handoff** (`h`, or `Enter` for context loading): the conversation arrives in a new message explicitly labelled as imported, naming the source harness, session id and path.
 
 Context loading is generated locally and deterministically. No LLM, no network, no uploading transcripts anywhere. Fields the source format cannot supply are written as `not available` rather than guessed.
@@ -408,6 +408,9 @@ Context loading is generated locally and deterministically. No LLM, no network, 
 | OpenCode | `~/.local/share/opencode/opencode.db` | SQLite | `opencode --session <id>` |
 | Crush | `~/.crush/crush.db` | SQLite | `crush --session <id>` |
 | JCode | `~/.jcode/sessions/*.json` | JSON | `jcode --resume <id>` |
+| Antigravity | `~/.gemini/{antigravity-cli,antigravity,antigravity-ide}/conversations/*.trajectory.json` | [agy-reader](https://github.com/mjacobs/agy-reader) JSON export | `agy --conversation <id>` for CLI sessions with a single recorded local workspace and a native session file |
+
+The VS Code extension [imports Antigravity history automatically](vscode-extension/README.md#导入-antigravity-历史) from private copies of its local session files. Other hosts read the shared cached exports and any manually exported JSON files. The importer uses native conversation titles and parent links when available. A conversation stays keyed by its UUID across context compactions; child agents are omitted. Selecting Antigravity in the VS Code sidebar shows all projects together.
 
 Each harness gets its own adapter. A missing, empty or unreadable store degrades to a specific message ("no store at ...", "cannot read ...") instead of an empty list, and one broken adapter never takes down the others.
 
@@ -470,6 +473,8 @@ Verified against the running binary rather than assumed:
 `pi.sendMessage` is the only one that does both, and it lives on the extension API rather than the command context, so it also works from a keyboard shortcut.
 
 ## Development
+
+**Building `agy-reader` with Intel Classic on the PATH:** If `CC` points to Intel Classic `icc`, use `CC=/usr/bin/gcc CXX=/usr/bin/g++ go build ./cmd/agy-reader` in the `agy-reader` checkout (or prefix `go install` the same way). Go probes the C compiler with `-### -x c -c -`. Classic `icc` ignores the unsupported `-###` flag and compiles empty stdin, leaving `iccsTdIn*.o` in the working directory on each probe. A local build reproduced 112 empty objects and a cgo failure; GCC built successfully without leaving any. These files are disposable, not Session Hub build inputs.
 
 ```bash
 node test/scan.mjs         # isolated incremental-scan regression tests

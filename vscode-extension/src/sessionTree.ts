@@ -84,6 +84,14 @@ export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.FileDe
       }
     }
     if (version !== this.searchVersion) return;
+    // The native agy title may never occur in the prompts (especially after
+    // compaction). Match it locally without changing the index's scope rules.
+    if (matches && (!harness || harness === "antigravity")) {
+      const needle = query.text.toLowerCase();
+      for (const session of this.sessions) {
+        if (session.harness === "antigravity" && session.title?.toLowerCase().includes(needle)) matches.add(session.uid);
+      }
+    }
     this.matches = matches;
     this.appliedSearch = query;
     this.change.fire(undefined);
@@ -112,16 +120,19 @@ export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.FileDe
   sidebarGroups(limits: Record<ProjectScope, number>) {
     const roots = this.roots();
     const buckets: Record<ProjectScope, ExternalSession[]> = { current: [], unscoped: [], other: [] };
+    const globalAgy = this.appliedSearch.harness === "antigravity";
     // Pin before slicing pages so even old stars appear on the first page.
     for (const session of this.orderedSessions()) {
       if (this.appliedSearch.harness && session.harness !== this.appliedSearch.harness) continue;
-      if (!this.matches || this.matches.has(session.uid)) buckets[sessionProjectScope(session, roots)].push(session);
+      if (!this.matches || this.matches.has(session.uid)) buckets[globalAgy ? "current" : sessionProjectScope(session, roots)].push(session);
     }
-    return ([["current", "Current Project"], ["unscoped", "Unassigned"], ["other", "Other Projects"]] as const).map(([scope, label]) => ({
+    const groups: [ProjectScope, string][] = globalAgy ? [["current", "Antigravity · All Projects"]]
+      : [["current", "Current Project"], ["unscoped", "Unassigned"], ["other", "Other Projects"]];
+    return groups.map(([scope, label]) => ({
       scope, label, total: buckets[scope].length,
       sessions: buckets[scope].slice(0, limits[scope]).map(session => ({
         uid: session.uid, title: redact(session.title || session.preview || session.nativeId),
-        harness: session.harness, harnessLabel: HARNESS_LABEL[session.harness],
+        harness: session.harness, harnessLabel: HARNESS_LABEL[session.harness], model: session.model ? redact(session.model) : null,
         recency: sessionRecency(session.updatedAt ?? session.createdAt), starred: this.stars.has(session.uid),
       })),
     }));

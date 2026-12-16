@@ -95,3 +95,11 @@ artwork. TUI character badges are unchanged.
   Only intrinsic size is set to 16px and attribution is added.
 - MIT license: https://github.com/1jehuang/jcode/blob/b10378482dc4903d8c6af1e306c25bf84101e449/LICENSE
   Copyright (c) 2025 Jeremy Huang. The full notice is included in each SVG.
+
+## Antigravity — Google
+
+- Official source: [Google Antigravity Press Assets](https://antigravity.google/press).
+- Light: [Icon - Full Color](https://antigravity.google/assets/image/brand/antigravity-icon__full-color.svg).
+- Dark: [Icon - White](https://antigravity.google/assets/image/brand/antigravity-icon__white.svg).
+- Both SVGs are bundled unchanged. The extension sets their display size; it does not download them at runtime.
+- Google Antigravity branding identifies the source of a session and does not imply endorsement.

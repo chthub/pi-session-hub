@@ -125,7 +125,8 @@ export function sessionLimit(value?: number): number {
 /** List file-backed metadata, checking the scan cache before reading content. */
 export function listFileSessions(
   files: string[],
-  parse: (file: string) => ExternalSession | null,
+  // false means an intentionally excluded record, not a failed source read.
+  parse: (file: string) => ExternalSession | null | false,
   opts: ListOptions = {},
 ): ExternalSession[] {
   const out: ExternalSession[] = [];
@@ -144,8 +145,9 @@ export function listFileSessions(
       }
       session = opts.reuseUnchanged(file, stat);
     }
-    session ??= parse(file);
-    if (session) out.push(session);
+    const parsed = session ?? parse(file);
+    if (parsed === false) continue;
+    if (parsed) out.push(parsed);
     else opts.onIncomplete?.("Could not read or parse a session file");
   }
   return out;

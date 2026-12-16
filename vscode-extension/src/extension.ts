@@ -11,6 +11,7 @@ import { SessionViewer } from "./sessionViewer.ts";
 import { SessionSidebar } from "./sessionSidebar.ts";
 import { TerminalLauncher } from "./terminalLauncher.ts";
 import { refreshIndexInWorker } from "./indexRefresh.ts";
+import { watchAntigravity } from "./antigravityWatch.ts";
 import type { ScanResult } from "../../src/index/scan.ts";
 
 let shutdown: (() => void) | undefined;
@@ -38,7 +39,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
   const resume = async (uid: string): Promise<void> => {
     const resolved = await hub.resolveResume(uid);
-    if (!resolved) throw new Error("No verified resume command is available for this session (subagent records cannot be resumed directly).");
+    if (!resolved) throw new Error("No verified resume command is available for this session.");
     let action = resolved.action;
     if (action.piEnvironment && !action.piEnvironment.selected) {
       const selection = await vscode.window.showQuickPick<vscode.QuickPickItem & { profile: PiEnvironment }>(
@@ -53,7 +54,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     .filter(folder => folder.uri.scheme === "file" || folder.uri.scheme === "vscode-remote").map(folder => folder.uri.fsPath);
   const newSession = async (): Promise<void> => {
     const targets = newSessionTargets(os.homedir());
-    if (!targets.length) throw new Error("No supported agent CLI found on PATH (pi, claude, codex, opencode, crush, jcode).");
+    if (!targets.length) throw new Error("No supported agent CLI found on PATH (pi, claude, codex, opencode, crush, jcode, agy).");
     const target = await vscode.window.showQuickPick<vscode.QuickPickItem & { target: NewSessionTarget }>(
       targets.map(target => ({ label: target.label, description: target.executable,
         detail: target.piEnvironment ? `PI_CODING_AGENT_DIR=${target.piEnvironment.agentDir}` : undefined, target })),
@@ -102,6 +103,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     })).finally(() => { refreshing = undefined; });
     return refreshing;
   };
+  watchAntigravity(home, lifetime.signal, async () => {
+    // If a source changed during a scan, schedule a follow-up rather than
+    // joining a scan that may already have finished its Antigravity import.
+    await refreshing?.catch(() => {});
+    if (!lifetime.signal.aborted) await refresh();
+  }, () => log.warn("Could not check Antigravity source changes"));
   const viewer = new SessionViewer(hub, context.extensionUri, resume, refresh);
   const copyId = async (uid: string): Promise<void> => {
     if (!(await hub.getSessionMetadata(uid))) throw new Error("Session not found.");

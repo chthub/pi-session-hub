@@ -19,6 +19,7 @@ const NEW_SESSION_COMMAND: Record<HarnessId, string> = {
   opencode: "opencode",
   crush: "crush",
   jcode: "jcode",
+  antigravity: "agy",
 };
 
 export interface NewSessionTarget {

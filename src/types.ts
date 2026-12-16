@@ -14,7 +14,8 @@ export type HarnessId =
   | "codex"
   | "opencode"
   | "crush"
-  | "jcode";
+  | "jcode"
+  | "antigravity";
 
 export const HARNESS_ORDER: HarnessId[] = [
   "pi",
@@ -23,6 +24,7 @@ export const HARNESS_ORDER: HarnessId[] = [
   "opencode",
   "crush",
   "jcode",
+  "antigravity",
 ];
 
 export const HARNESS_LABEL: Record<HarnessId, string> = {
@@ -32,6 +34,7 @@ export const HARNESS_LABEL: Record<HarnessId, string> = {
   opencode: "OpenCode",
   crush: "Crush",
   jcode: "JCode",
+  antigravity: "Antigravity",
 };
 
 /**

@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const transport = window.sessionHubTransport;
 const { t, locale } = window.sessionHubLocale;
-const harnessLabels = { pi: "Pi", "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", crush: "Crush", jcode: "JCode" };
+const harnessLabels = { pi: "Pi", "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", crush: "Crush", jcode: "JCode", antigravity: "Antigravity" };
 let sessions = [];
 let selected = null;
 let detail = null;

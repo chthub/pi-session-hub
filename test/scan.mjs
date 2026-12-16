@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createJiti } from "jiti";
+import { writeAntigravityFixture } from "./fixtures/antigravity-home.mjs";
 
 const jiti = createJiti(import.meta.url);
 const { buildFakeHome } = await jiti.import("./fixtures/fake-home.mjs");
@@ -135,7 +136,8 @@ try {
   reset();
   const limited = await scan(index, registry, { maxPerHarness: 1 });
   touched([]);
-  check("capped scans retain undiscovered history and cached fingerprints", limited.total === 10 && limited.removed === 0 && limited.skipped === 4 && limited.incomplete.length === 6 && harnesses.every(id => limited.perHarness[id] === 1));
+  assert.deepEqual(limited.incomplete, registry.active().map(adapter => adapter.id));
+  check("capped scans retain undiscovered history and cached fingerprints", limited.total === 10 && limited.removed === 0 && limited.skipped === 4 && harnesses.every(id => limited.perHarness[id] === 1));
   reset();
   await scan(index, registry);
   touched([]);
@@ -320,15 +322,18 @@ try {
   const bulkFixture = await buildFakeHome(bulkHome);
   const bulkRegistry = new AdapterRegistry(bulkHome);
   const count = 2003;
-  const bulkFiles = [];
-  for (const id of harnesses) {
+  const bulkFiles = new Map();
+  const antigravity = writeAntigravityFixture(bulkHome);
+  const bulkFileHarnesses = [...harnesses, "antigravity"];
+  for (const id of bulkFileHarnesses) {
     const source = bulkRegistry.get(id).files()[0];
     const template = readFileSync(source, "utf8");
     for (let i = 1; i < count; i++) {
       const nativeId = `${String(i).padStart(8, "0")}-2222-3333-4444-555555555555`;
-      const file = id === "jcode" ? source.replace("session_fake_1", `session_bulk_${i}`) : source.replace(bulkFixture.uuid, nativeId);
-      fs.writeFileSync(file, template.replaceAll(bulkFixture.uuid, nativeId).replaceAll("session_fake_1", `session_bulk_${i}`));
-      if (i === count - 1) bulkFiles.push(file);
+      const originalId = id === "antigravity" ? antigravity.data.cascadeId : bulkFixture.uuid;
+      const file = id === "jcode" ? source.replace("session_fake_1", `session_bulk_${i}`) : source.replace(originalId, nativeId);
+      fs.writeFileSync(file, template.replaceAll(originalId, nativeId).replaceAll("session_fake_1", `session_bulk_${i}`));
+      if (i === count - 1) bulkFiles.set(id, file);
     }
   }
   const bulkDbs = [
@@ -348,7 +353,7 @@ try {
   }
   const all = await bulkRegistry.listAll();
   assert.equal(all.errors.length, 0);
-  assert.equal(all.sessions.length, count * 6);
+  assert.equal(all.sessions.length, count * bulkRegistry.all().length);
   // Separate indexes keep this regression quick despite FTS UID deletion's
   // existing linear cost; every real adapter still crosses the old cap.
   for (const adapter of bulkRegistry.all()) {
@@ -364,14 +369,14 @@ try {
       bulkIndex = await openIndex(dbPath);
       const repeatedBulk = await scan(bulkIndex, bulkRegistry);
       assert.equal(repeatedBulk.total, count);
-      assert.equal(repeatedBulk.skipped, harnesses.includes(adapter.id) ? count : 0);
+      assert.equal(repeatedBulk.skipped, bulkFiles.has(adapter.id) ? count : 0);
       const cappedBulk = await scan(bulkIndex, bulkRegistry, { maxPerHarness: 2000 });
       assert.equal(cappedBulk.total, count);
       assert.equal(cappedBulk.removed, 0);
       assert.equal(bulkIndex.db.get("select count(*) as n from search").n, count);
       check(`${adapter.id}: >2,000 sessions survive uncapped listing, reopen, incremental and capped scans`);
 
-      if (harnesses.includes(adapter.id)) fs.unlinkSync(bulkFiles[harnesses.indexOf(adapter.id)]);
+      if (bulkFiles.has(adapter.id)) fs.unlinkSync(bulkFiles.get(adapter.id));
       else {
         const [, file, table] = bulkDbs.find(([id]) => id === adapter.id);
         const db = await openIndexDb(file);

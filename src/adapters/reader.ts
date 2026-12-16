@@ -122,7 +122,7 @@ export function readSessionJsonl(file: string, maxRecordBytes = SESSION_RECORD_L
 }
 
 /** Streaming cursor for a monolithic JSON object. Only one top-level value or
- * messages-array element is materialized at a time, never the whole document. */
+ * transcript array element is materialized at a time, never the whole document. */
 class JsonCursor {
   private chunk = "";
   private offset = 0;
@@ -177,7 +177,12 @@ class JsonCursor {
 /** Validate the complete enclosing document, including trailing bytes. A torn
  * or oversized monolithic value fails closed, never masquerades as valid JSON.
  * The caller must discard callback output if this returns null. */
-export function readSessionJson(file: string, onMessage: (value: unknown) => void): (ReadProgress & { doc: Record<string, unknown> }) | null {
+export function readSessionJson(
+  file: string,
+  onRecord: (value: unknown) => void,
+  arrayKey = "messages",
+  metadataKeys: readonly string[] = ["id", "working_dir", "title", "model", "provider_key", "created_at", "updated_at"],
+): (ReadProgress & { doc: Record<string, unknown> }) | null {
   const progress: ReadProgress = { bytesRead: 0, fileSize: 0, truncated: false, notes: [] };
   const cursor = new JsonCursor(file, progress);
   const doc: Record<string, unknown> = Object.create(null);
@@ -188,19 +193,18 @@ export function readSessionJson(file: string, onMessage: (value: unknown) => voi
       const key = cursor.value();
       if (typeof key !== "string" || keys.has(key)) throw new Error("Invalid or duplicate document key");
       keys.add(key); cursor.expect(":"); cursor.space();
-      if (key === "messages" && cursor.peek() === "[") {
-        cursor.take(); cursor.space();
+      if (key === arrayKey) {
+        cursor.expect("["); cursor.space();
         if (cursor.peek() !== "]") while (true) {
-          onMessage(cursor.value()); cursor.space();
+          onRecord(cursor.value()); cursor.space();
           if (cursor.peek() === "]") break;
           cursor.expect(",");
         }
         cursor.expect("]");
       } else {
         const value = cursor.value();
-        // Only scalar session metadata is retained; unknown top-level payloads
-        // are validated then released, rather than accumulating a second blob.
-        if (["id", "working_dir", "title", "model", "provider_key", "created_at", "updated_at"].includes(key)) doc[key] = value;
+        // Unknown top-level payloads are validated and released.
+        if (metadataKeys.includes(key)) doc[key] = value;
       }
       cursor.space();
       if (cursor.peek() === "}") break;

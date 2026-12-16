@@ -21,6 +21,7 @@ const DENIED_BASENAMES = new Set([
   ".credentials.json",
   "oauth_creds.json",
   "gemini_oauth.json",
+  "antigravity-oauth-token",
   "openai-auth.json",
   "auth.bak",
   "openai_oauth_usage.json",

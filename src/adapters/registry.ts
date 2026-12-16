@@ -15,6 +15,7 @@ import { CodexAdapter } from "./codex.ts";
 import { OpenCodeAdapter } from "./opencode.ts";
 import { CrushAdapter } from "./crush.ts";
 import { JCodeAdapter } from "./jcode.ts";
+import { AntigravityAdapter } from "./antigravity.ts";
 import { sessionLimit } from "./util.ts";
 
 export class AdapterRegistry {
@@ -29,6 +30,7 @@ export class AdapterRegistry {
       new OpenCodeAdapter(home),
       new CrushAdapter(home),
       new JCodeAdapter(home),
+      new AntigravityAdapter(home),
     ]) {
       this.adapters.set(adapter.id, adapter);
     }

@@ -192,7 +192,7 @@
       for (const row of group.sessions) {
         const card = document.createElement("article");
         card.className = "session-card"; card.classList.toggle("is-starred", row.starred); card.dataset.uid = row.uid;
-        card.title = row.title + "\n" + row.harnessLabel + " · " + row.recency;
+        card.title = row.title + "\n" + [row.harnessLabel, row.model, row.recency].filter(Boolean).join(" · ");
         card.dataset.vscodeContext = JSON.stringify({ webviewSection: "session", sessionUid: row.uid, sessionStarred: row.starred, preventDefaultContextMenuItems: true });
         const iconSlot = document.createElement("span");
         iconSlot.className = "harness-icon-slot"; iconSlot.dataset.harness = row.harness; iconSlot.setAttribute("aria-hidden", "true");

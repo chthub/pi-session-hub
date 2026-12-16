@@ -24,7 +24,7 @@ try {
       res.setHeader("Content-Type", "text/html; charset=utf-8"); res.end(html); return;
     }
     const file = req.url?.slice(1);
-    if (!file || !/^(sidebar\.(css|js)|harness\/(light|dark)\/(pi|claude-code|codex|opencode|crush|jcode)\.svg)$/.test(file)) { res.writeHead(404); res.end(); return; }
+    if (!file || !/^(sidebar\.(css|js)|harness\/(light|dark)\/(pi|claude-code|codex|opencode|crush|jcode|antigravity)\.svg)$/.test(file)) { res.writeHead(404); res.end(); return; }
     res.setHeader("Content-Type", file.endsWith("css") ? "text/css" : file.endsWith("js") ? "text/javascript" : "image/svg+xml");
     res.end(fs.readFileSync(path.join(media, file)));
   });
@@ -67,8 +67,8 @@ try {
   await cdp("Emulation.setDeviceMetricsOverride", { width: 320, height: 700, deviceScaleFactor: 1, mobile: false });
   await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `
     window.requests = []; window.savedState = JSON.parse(sessionStorage.getItem('sidebar-state') || '{}'); window.failNextStar = false;
-    const harnesses = ['pi','claude-code','codex','opencode','crush','jcode'];
-    const labels = ['Pi','Claude Code','Codex','OpenCode','Crush','Jcode'];
+    const harnesses = ['pi','claude-code','codex','opencode','crush','jcode','antigravity'];
+    const labels = ['Pi','Claude Code','Codex','OpenCode','Crush','Jcode','Antigravity'];
     const rows = Array.from({length:205}, (_, i) => {
       const harness=harnesses[i%harnesses.length];
       return {uid:'pi:row-'+i, title:i === 0 ? '修复会话索引与大文件读取 <img src=x onerror="window.injected=true"> 中文标题与超长标识符_identifier_'.repeat(4) : '第'+i+'条会话：检查实现并解释结果', harness, harnessLabel:labels[i%labels.length], recency:'3 minutes ago', starred:false,
@@ -118,7 +118,7 @@ try {
   await evaluate(`window.sidebarDensity='comfortable';window.publishSidebar()`);
   await wait(`document.body.dataset.density==='comfortable'`);
   for (const theme of ["light", "dark"]) {
-    for (const harness of ["pi", "claude-code", "codex", "opencode", "crush", "jcode"]) {
+    for (const harness of ["pi", "claude-code", "codex", "opencode", "crush", "jcode", "antigravity"]) {
       const source = fs.readFileSync(path.join(media, "harness", theme, harness + ".svg"), "utf8");
       check(`${theme} ${harness}: self-contained SVG artwork fits its original viewBox and loads at 16px`, await evaluate(`(async () => {
         const doc=new DOMParser().parseFromString(${JSON.stringify(source)},'image/svg+xml');
@@ -126,7 +126,10 @@ try {
         const svg=doc.documentElement;
         if(svg.localName!=='svg' || Array.from(svg.querySelectorAll('*')).concat(svg).some(node=>Array.from(node.attributes).some(attr=>/^on/i.test(attr.name) || /href$/i.test(attr.name) || /url\\(\\s*[^#]/i.test(attr.value)))) return false;
         svg.style.cssText='position:absolute;width:16px;height:16px;visibility:hidden';document.body.append(svg);
-        const box=svg.getBBox(), view=svg.viewBox.baseVal;
+        // Google's color icon clips its gradient artwork to an explicit mask.
+        // Measure that visible silhouette, rather than the hidden paint outside it.
+        const silhouette=svg.querySelector('mask > path');
+        const box=(silhouette ?? svg).getBBox(), view=svg.viewBox.baseVal;
         const fits=view.width>0 && view.height>0 && box.width>0 && box.height>0 && box.x>=view.x-0.1 && box.y>=view.y-0.1 && box.x+box.width<=view.x+view.width+0.1 && box.y+box.height<=view.y+view.height+0.1;
         svg.remove();
         const image=new Image(16,16);
@@ -159,11 +162,11 @@ try {
     await evaluate(`window.sidebarDensity=${JSON.stringify(density)};window.publishSidebar()`);
     for (const theme of ["vscode-light", "vscode-dark", "vscode-high-contrast", "vscode-high-contrast-light"]) {
       await evaluate(`document.body.className=${JSON.stringify(theme)}`);
-      await wait(`Array.from(document.querySelectorAll('.session-card')).slice(0,6).every(card=>Array.from(card.querySelectorAll('.harness-icon')).filter(img=>getComputedStyle(img).display!=='none').every(img=>img.complete && img.naturalWidth>0))`);
-      check(`${density} ${theme}: six brands share an icon slot, title inset and a 1px optical offset from the measured text top`, await evaluate(`(() => {
-        const cards=Array.from(document.querySelectorAll('.session-card')).slice(0,6);
+      await wait(`Array.from(document.querySelectorAll('.session-card')).slice(0,7).every(card=>Array.from(card.querySelectorAll('.harness-icon')).filter(img=>getComputedStyle(img).display!=='none').every(img=>img.complete && img.naturalWidth>0))`);
+      check(`${density} ${theme}: seven brands share an icon slot, title inset and a 1px optical offset from the measured text top`, await evaluate(`(() => {
+        const cards=Array.from(document.querySelectorAll('.session-card')).slice(0,7);
         const titles=cards.map(card=>card.querySelector('.session-title').getBoundingClientRect());
-        return new Set(cards.map(card=>card.querySelector('.harness-icon-slot').dataset.harness)).size===6 && cards.every((card,i)=>{
+        return new Set(cards.map(card=>card.querySelector('.harness-icon-slot').dataset.harness)).size===7 && cards.every((card,i)=>{
           const slot=card.querySelector('.harness-icon-slot'), r=slot.getBoundingClientRect(), title=titles[i];
           const icons=Array.from(slot.querySelectorAll('.harness-icon')).filter(img=>getComputedStyle(img).display!=='none');
           if(icons.length!==1) return false;
@@ -280,17 +283,17 @@ try {
   await evaluate(`window.toggleSidebarSearch()`);
   check("native magnifier expands search and moves keyboard focus into its field", await evaluate(`!document.querySelector('#search-panel').hidden && document.activeElement.id==='search' && document.querySelector('#search-panel').textContent.includes('Search sessions')`));
   check("search defaults to user prompts with three explicitly labeled scopes", await evaluate(`document.querySelector('#search-scope').value==='user' && document.querySelectorAll('#search-scope option').length===3`));
-  check("seven harness buttons sit above search, with All selected and accessible names",
-    await evaluate(`(() => {const buttons=Array.from(document.querySelectorAll('#search-harness button'));return buttons.length===7 && buttons.every(b=>b.title && b.getAttribute('aria-label')) && buttons.filter(b=>b.getAttribute('aria-pressed')==='true').length===1 && buttons[0].dataset.harness==='' && buttons[0].getAttribute('aria-pressed')==='true' && document.querySelector('#search-harness').getBoundingClientRect().bottom<=document.querySelector('#search').getBoundingClientRect().top;})()`));
+  check("seven harness buttons and All sit above search with accessible names",
+    await evaluate(`(() => {const buttons=Array.from(document.querySelectorAll('#search-harness button'));return buttons.length===8 && buttons.every(b=>b.title && b.getAttribute('aria-label')) && buttons.filter(b=>b.getAttribute('aria-pressed')==='true').length===1 && buttons[0].dataset.harness==='' && buttons[0].getAttribute('aria-pressed')==='true' && document.querySelector('#search-harness').getBoundingClientRect().bottom<=document.querySelector('#search').getBoundingClientRect().top;})()`));
   const selectHarness = async harness => {
     await evaluate(`document.querySelector('#search-harness [data-harness="${harness}"]').click()`);
     await wait(`window.requests.at(-1)?.action==='search' && window.requests.at(-1).harness===${JSON.stringify(harness)} && document.querySelector('#groups').getAttribute('aria-busy')==='false'`);
   };
-  for (const [index, harness] of ['pi','claude-code','codex','opencode','crush','jcode'].entries()) {
+  for (const [index, harness] of ['pi','claude-code','codex','opencode','crush','jcode','antigravity'].entries()) {
     await selectHarness(harness);
     check(`${harness} icon immediately filters without a keyword and persists selection`, await evaluate(`(() => {
       const cards=Array.from(document.querySelectorAll('.session-card')), selected=document.querySelector('#search-harness [aria-pressed=true]');
-      return cards.length===${Math.ceil((205-index)/6)} && cards.every(card=>card.querySelector('.harness-icon-slot').dataset.harness===${JSON.stringify(harness)}) &&
+      return cards.length===${Math.ceil((205-index)/7)} && cards.every(card=>card.querySelector('.harness-icon-slot').dataset.harness===${JSON.stringify(harness)}) &&
         selected.dataset.harness===${JSON.stringify(harness)} && window.savedState.harness===${JSON.stringify(harness)} && window.requests.at(-1).text==='' && Array.from(document.querySelectorAll('.group')).every(g=>g.open);
     })()`));
   }
@@ -300,7 +303,7 @@ try {
   await wait(`document.querySelector('#search-harness [data-harness="codex"]').getAttribute('aria-pressed')==='true' && document.querySelector('#groups').getAttribute('aria-busy')==='false'`);
   check("harness icons support keyboard selection", true);
   await selectHarness('');
-  check("All restores the first page of cross-harness sessions", await evaluate(`document.querySelectorAll('.session-card').length===100 && new Set(Array.from(document.querySelectorAll('.harness-icon-slot'),n=>n.dataset.harness)).size===6`));
+  check("All restores the first page of cross-harness sessions", await evaluate(`document.querySelectorAll('.session-card').length===100 && new Set(Array.from(document.querySelectorAll('.harness-icon-slot'),n=>n.dataset.harness)).size===7`));
   const searchFor = async (text, scope = "user") => {
     await evaluate(`document.querySelector('#search-scope').value=${JSON.stringify(scope)};document.querySelector('#search').focus();document.querySelector('#search').value=${JSON.stringify(text)};document.querySelector('#search').dispatchEvent(new Event('input'));`);
     await wait(`window.requests.at(-1)?.action==='search' && window.requests.at(-1).text===${JSON.stringify(text)} && window.requests.at(-1).searchScope===${JSON.stringify(scope)} && document.querySelector('#groups').getAttribute('aria-busy')==='false'`);
