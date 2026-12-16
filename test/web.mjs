@@ -85,7 +85,8 @@ function fingerprint(directory, map = {}) {
   return map;
 }
 try {
-  await buildToolHome(home);
+  const suffix = "长文本".repeat(3000) + "END_OF_BLOCK";
+  await buildToolHome(home, suffix);
   const before = fingerprint(home);
   pdfWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "session-hub-pdf-workspace-"));
   viewer = await startWebViewer({ home, port: 0, workspaceDir: pdfWorkspace });
@@ -174,6 +175,10 @@ try {
     check(`${session.harness}: source call and result are recovered in order`, beforeIndex >= 0 && beforeIndex < callIndex && callIndex < outputIndex && outputIndex < afterIndex);
     check(`${session.harness}: commands and all call parameters are visible`, callIndex >= 0 && recovered.messages[callIndex].text.includes(TOOL_COMMAND) && recovered.messages[callIndex].text.includes('"timeout": 17') && recovered.messages[callIndex].toolName);
     check(`${session.harness}: tool activity is literal and redacted`, outputIndex >= 0 && recovered.messages[outputIndex].text.includes("$x$") && recovered.messages[callIndex].html.startsWith("<pre>") && !recovered.messages[outputIndex].html.includes('class="katex') && !JSON.stringify(recovered).includes(TOOL_SECRET));
+    for (const index of [callIndex, outputIndex, afterIndex]) {
+      const { role, text, html } = recovered.messages[index];
+      check(`${session.harness}: long ${role} survives in raw text and HTML`, text.includes(suffix) && html.includes(suffix));
+    }
     const legacy = await new AdapterRegistry(home).get(session.harness).getSession(recovered.nativeId);
     check(`${session.harness}: default normalization unchanged`, legacy.messages.every(m => !m.text.includes("\n") && m.role !== "toolCall"));
     const formattedOnly = await new AdapterRegistry(home).get(session.harness).getSession(recovered.nativeId, { preserveFormatting: true });

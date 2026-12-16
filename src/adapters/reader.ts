@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import { StringDecoder } from "node:string_decoder";
-import type { PreviewMessage } from "../types.ts";
 import type { ReadOnlyDb } from "../sqlite.ts";
 import { isDeniedPath } from "../security.ts";
 
@@ -249,30 +248,4 @@ export function toolCounter(notes: string[]) {
   };
 }
 
-export const TRANSCRIPT_MESSAGE_LIMIT = 8000;
-export const TRANSCRIPT_CHAR_LIMIT = 8 * 1024 * 1024;
-/** Array-compatible sink for existing format helpers. Keep the opening three
- * blocks plus the latest tail, with explicit counts when bounded retention is
- * needed. Helpers must pass Infinity for their old first-N limits. */
-export function transcriptMessages(notes: string[]): PreviewMessage[] {
-  const messages: PreviewMessage[] = [];
-  let chars = 0, omitted = 0, noteIndex = -1;
-  Object.defineProperty(messages, "push", { value: (...items: PreviewMessage[]) => {
-    for (const item of items) {
-      Array.prototype.push.call(messages, item);
-      chars += item.text.length;
-      while (messages.length > TRANSCRIPT_MESSAGE_LIMIT || (chars > TRANSCRIPT_CHAR_LIMIT && messages.length > 4)) {
-        const removed = messages.splice(3, 1)[0]!;
-        chars -= removed.text.length; omitted++;
-      }
-    }
-    if (omitted) {
-      if (noteIndex < 0) { noteIndex = notes.length; notes.push(""); }
-      notes[noteIndex] = `transcript retention: ${omitted} middle blocks omitted; opening 3 and latest blocks retained (limits: ${TRANSCRIPT_MESSAGE_LIMIT} blocks / ${TRANSCRIPT_CHAR_LIMIT} text characters)`;
-    }
-    return messages.length;
-  } });
-  return messages;
-}
-
-export const TRANSCRIPT_FORMAT_NOTE = "transcript formatting: prose/tool blocks may be clipped to 4000–8000 characters each; reasoning and non-text payloads are not rendered; search, command evidence and context are separately budgeted excerpts, not a lossless source copy";
+export const TRANSCRIPT_FORMAT_NOTE = "transcript formatting: reasoning and non-text payloads are not rendered; search, command evidence and context are separately budgeted excerpts";

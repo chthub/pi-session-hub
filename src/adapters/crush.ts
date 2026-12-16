@@ -11,7 +11,7 @@
 
 import path from "node:path";
 import { ScopedSearchText } from "./search-content.ts";
-import { readSessionRows, transcriptMessages, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
+import { readSessionRows, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
 import type { SessionRef } from "../core/types.ts";
 import type {
   DetectionResult,
@@ -117,7 +117,7 @@ export class CrushAdapter implements SessionAdapter {
       if (!row) return null;
 
       const notes = [TRANSCRIPT_FORMAT_NOTE, "SQLite detail read in bounded pages; concurrent edits are not a transactional snapshot"];
-      const messages = transcriptMessages(notes);
+      const messages: SessionDetail["messages"] = [];
       const toolNames = toolCounter(notes);
       const commands: string[] = [];
       let hasToolResults = false;
@@ -140,10 +140,10 @@ export class CrushAdapter implements SessionAdapter {
         if (toolResult) hasToolResults = true;
         for (const t of tools) toolNames.push(t);
         pushCommand(commands, command);
-        if (opts.includeToolActivity) pushTranscriptBlocks(messages, m.role, parts, { ...opts, max: Infinity }, opts.locale);
+        if (opts.includeToolActivity) pushTranscriptBlocks(messages, m.role, parts, opts, opts.locale);
         else {
           const clean = opts.preserveFormatting ? cleanTranscriptText(text) : cleanText(text);
-          if (clean) messages.push({ role: m.role, text: clip(clean, 4000) });
+          if (clean) messages.push({ role: m.role, text: clean });
         }
       }
 

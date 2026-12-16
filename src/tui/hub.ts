@@ -10,7 +10,7 @@
  */
 
 import type { Component } from "@earendil-works/pi-tui";
-import { Key, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Key, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { DetectionResult, ExternalSession, HarnessId, SessionDetail } from "../types.ts";
 import { HARNESS_LABEL, HARNESS_ORDER, fidelityNote } from "../types.ts";
 import { badgeFor, shortLabel } from "./badges.ts";
@@ -86,9 +86,9 @@ export class HubComponent implements Component {
   private repo: string | null = null;
   private status: string | null = null;
   private showHelp = false;
-  private detailCache = new Map<string, SessionDetail | null>();
+  private detailCache?: { uid: string; detail: SessionDetail | null };
   private detailLoading = new Set<string>();
-  private transcriptCache = new Map<string, string[]>();
+  private transcriptCache?: { key: string; lines: string[] };
   private detailScroll = 0;
   private cachedWidth?: number;
   private cachedLines?: string[];
@@ -109,8 +109,8 @@ export class HubComponent implements Component {
 
   setSessions(sessions: ExternalSession[]): void {
     this.sessions = sessions;
-    this.detailCache.clear();
-    this.transcriptCache.clear();
+    this.detailCache = undefined;
+    this.transcriptCache = undefined;
     this.detailScroll = 0;
     this.applyFilter();
     this.invalidate();
@@ -306,7 +306,9 @@ export class HubComponent implements Component {
       if (which === "query") this.query = this.query.slice(0, -1);
       else this.fileQuery = this.fileQuery.slice(0, -1);
       this.selected = 0;
+      this.detailScroll = 0;
       this.applyFilter();
+      this.ensureDetail();
       this.invalidate();
       return;
     }
@@ -366,12 +368,17 @@ export class HubComponent implements Component {
   private ensureDetail(): void {
     const s = this.current;
     if (!s) return;
-    if (this.detailCache.has(s.uid) || this.detailLoading.has(s.uid)) return;
+    if (this.detailCache?.uid === s.uid || this.detailLoading.has(s.uid)) return;
     this.detailLoading.add(s.uid);
     this.callbacks
       .loadDetail(s)
-      .then((detail) => this.detailCache.set(s.uid, detail))
-      .catch(() => this.detailCache.set(s.uid, null))
+      .catch(() => null)
+      .then((detail) => {
+        // A full transcript can be large. Keep only the selected session.
+        if (this.current?.uid !== s.uid) return;
+        this.detailCache = { uid: s.uid, detail };
+        this.transcriptCache = undefined;
+      })
       .finally(() => {
         this.detailLoading.delete(s.uid);
         this.invalidate();
@@ -736,7 +743,7 @@ export class HubComponent implements Component {
     );
     kv("read", read === null ? "not available" : read.length ? `${read.length} file(s)` : "none");
 
-    const detail = this.detailCache.get(s.uid) ?? null;
+    const detail = this.detailCache?.uid === s.uid ? this.detailCache.detail : null;
     if (detail && detail.tools.length > 0) {
       kv(
         "tools",
@@ -793,24 +800,19 @@ export class HubComponent implements Component {
     width: number,
   ): string[] {
     const key = `${uid}@${width}`;
-    const cached = this.transcriptCache.get(key);
-    if (cached) return cached;
+    if (this.transcriptCache?.key === key) return this.transcriptCache.lines;
 
     const t = this.theme;
     const body: string[] = [];
     for (const m of messages) {
       const color = m.role === "user" ? "accent" : m.role === "assistant" ? "text" : "muted";
       body.push("   " + t.fg(color, G_BAR) + " " + t.fg(color, m.role));
-      for (const line of wrapText(m.text, Math.max(10, width - 8))) {
+      for (const line of wrapTextWithAnsi(m.text, Math.max(10, width - 8))) {
         body.push("     " + t.fg("muted", line));
       }
       body.push("");
     }
-    if (this.transcriptCache.size > 8) {
-      const oldest = this.transcriptCache.keys().next().value;
-      if (oldest !== undefined) this.transcriptCache.delete(oldest);
-    }
-    this.transcriptCache.set(key, body);
+    this.transcriptCache = { key, lines: body };
     return body;
   }
 }
@@ -847,28 +849,6 @@ function clip(text: string, width: number): string {
 function shortModel(model: string): string {
   const m = model.includes("/") ? model.split("/").pop() ?? model : model;
   return m.length > 18 ? m.slice(0, 17) + "\u2026" : m;
-}
-
-function wrapText(text: string, width: number): string[] {
-  const lines: string[] = [];
-  for (const paragraph of text.split("\n")) {
-    const words = paragraph.replace(/\s+/g, " ").trim().split(" ");
-    let current = "";
-    for (const word of words) {
-      if (current.length === 0) current = word;
-      else if (current.length + 1 + word.length <= width) current += " " + word;
-      else {
-        lines.push(current);
-        current = word;
-      }
-      while (current.length > width) {
-        lines.push(current.slice(0, width));
-        current = current.slice(width);
-      }
-    }
-    if (current) lines.push(current);
-  }
-  return lines.slice(0, 6);
 }
 
 function shortDate(iso: string | null): string {

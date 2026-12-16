@@ -58,7 +58,8 @@ try {
   insert.run(0, 14, Buffer.concat([num(1, 14), blob(19, items)]));
   insert.run(1, 23, num(1, 23)); // checkpoint inside one UUID
   insert.run(2, 14, Buffer.concat([num(1, 14), blob(19, Buffer.concat([blob(2, "antigravitypromptneedle"), items])), blob(900, "unsupported extra field")]));
-  const structured = blob(21, blob(2, blob(1, blob(10, blob(3, "antigravityreplyneedle")))));
+  const longReply = "长回复".repeat(3000) + "antigravityreplyneedle";
+  const structured = blob(21, blob(2, blob(1, blob(10, blob(3, longReply)))));
   insert.run(3, 15, Buffer.concat([num(1, 15), blob(20, structured)]));
   insert.run(4, 15, Buffer.concat([num(1, 14), blob(20, blob(1, "mismatched header omitted"))]));
   db.close();
@@ -75,7 +76,7 @@ try {
   assert.deepEqual(await importAntigravity(home), { imported: 0, textOnly: 0, unchanged: 2, failed: 0, missingHelper: 0 });
   await hub.refresh();
   const fallback = await hub.getSession("antigravity:" + id);
-  assert.deepEqual(fallback.messages.map(m => m.text), ["before compaction", "antigravitypromptneedle", "antigravityreplyneedle"]);
+  assert.deepEqual(fallback.messages.map(m => m.text), ["before compaction", "antigravitypromptneedle", longReply]);
   assert.equal(fallback.model, "example-model-high");
   assert.match(fallback.fidelity.notes[0], /text-only recovery/);
   assert.equal(fallback.cwd, home);

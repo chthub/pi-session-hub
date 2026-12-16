@@ -85,8 +85,8 @@ export default function sessionHub(pi: ExtensionAPI) {
 
   // ------------------------------------------------------------------ index
 
-  async function loadDetail(session: ExternalSession) {
-    try { return await service.getSession(session.uid); }
+  async function loadDetail(session: ExternalSession, preserveFormatting = false) {
+    try { return await service.getSession(session.uid, { preserveFormatting }); }
     catch { return null; }
   }
 
@@ -182,7 +182,7 @@ export default function sessionHub(pi: ExtensionAPI) {
         requestRender: () => tui.requestRender(),
         callbacks: {
           onQuit: () => done(null),
-          loadDetail: (session) => loadDetail(session),
+          loadDetail: (session) => loadDetail(session, true),
           onOpen: (session) => {
             // Enter always does the same thing regardless of harness or of how
             // the hub was opened: load the context into this chat so the user
@@ -413,7 +413,7 @@ export default function sessionHub(pi: ExtensionAPI) {
 
   /** Full read-only transcript for a session that Pi cannot adopt. */
   async function runView(ctx: ExtensionContext, session: ExternalSession): Promise<boolean> {
-    const detail = await loadDetail(session);
+    const detail = await loadDetail(session, true);
     if (!detail) {
       ctx.ui.notify(
         `Could not read the transcript for ${session.nativeId}. The session is still indexed; ` +

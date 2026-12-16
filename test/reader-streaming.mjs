@@ -5,7 +5,7 @@ import path from "node:path";
 import { createJiti } from "jiti";
 import { buildToolHome } from "./fixtures/tool-home.mjs";
 const jiti = createJiti(import.meta.url);
-const { readSessionJsonl, readSessionJson, SESSION_READ_LIMIT, TRANSCRIPT_CHAR_LIMIT, TRANSCRIPT_MESSAGE_LIMIT } = await jiti.import("../src/adapters/reader.ts");
+const { readSessionJsonl, readSessionJson, SESSION_READ_LIMIT } = await jiti.import("../src/adapters/reader.ts");
 const { PiAdapter } = await jiti.import("../src/adapters/pi.ts");
 const { ClaudeCodeAdapter } = await jiti.import("../src/adapters/claude-code.ts");
 const { CodexAdapter } = await jiti.import("../src/adapters/codex.ts");
@@ -21,11 +21,10 @@ function ref(harness, file, id = "large") { return { harness, path: file, native
 function verify(detail) {
   assert.ok(detail);
   assert.equal(detail.messageCount, 8401);
-  assert.ok(detail.messages.at(-1).text.includes(marker));
-  assert.ok(detail.messages.length <= TRANSCRIPT_MESSAGE_LIMIT);
-  assert.ok(detail.messages.reduce((n, m) => n + m.text.length, 0) <= TRANSCRIPT_CHAR_LIMIT);
-  assert.ok(detail.fidelity.notes.some(n => n.includes("middle blocks omitted")));
-  assert.ok(!detail.fidelity.notes.some(n => n.includes("first 67108864")));
+  assert.equal(detail.messages.length, 8401);
+  assert.equal(detail.messages.at(-1).text, marker);
+  assert.ok(detail.messages.slice(0, -1).every(m => m.text === payload));
+  assert.ok(!detail.fidelity.notes.some(n => /middle blocks omitted|clipped|first 67108864/.test(n)));
 }
 try {
   for (const [id, Adapter, header, entry] of [
@@ -46,14 +45,14 @@ try {
     assert.ok(fs.statSync(file).size > SESSION_READ_LIMIT);
     const adapter = new Adapter(temp);
     for (const includeToolActivity of [false, true]) verify(await adapter.getSessionByRef(ref(id, file), { includeToolActivity, preserveFormatting: true }));
-    check(`${id}: >64 MiB + >8000 messages preserve opening/latest with bounded excerpts`, true);
+    check(`${id}: >64 MiB + >8000 messages preserve every message in full`, true);
     fs.unlinkSync(file);
   }
 
   // A single mixed-content message can itself exceed the old helper caps.
   for (const [id, Adapter, type] of [["pi", PiAdapter, "toolCall"], ["claude-code", ClaudeCodeAdapter, "tool_use"], ["jcode", JCodeAdapter, "tool_use"]]) {
     const content = Array.from({ length: 8500 }, (_, i) => ({ type, id: `call-${i}`, name: "bash", input: { command: "true" }, arguments: { command: "true" } }));
-    content.push({ type: "text", text: marker });
+    content.push({ type: "text", text: payload + marker });
     const file = path.join(temp, `mixed-${id}.jsonl`);
     const message = { role: "assistant", content };
     const text = id === "pi" ? JSON.stringify({ type: "session", id: "large" }) + "\n" + JSON.stringify({ type: "message", message })
@@ -61,12 +60,12 @@ try {
       : JSON.stringify({ id: "large", messages: [message] });
     fs.writeFileSync(file, text);
     const detail = await new Adapter(temp).getSessionByRef(ref(id, file), { includeToolActivity: true });
-    assert.ok(detail.messages.at(-1).text.includes(marker));
+    assert.equal(detail.messages.length, 8501);
+    assert.equal(detail.messages[4000].toolCallId, "call-4000");
+    assert.equal(detail.messages.at(-1).text, payload + marker);
     assert.equal(detail.toolCount, 8500);
     assert.equal(detail.tools.find(t => t.name === "bash").count, 8500);
-    assert.ok(detail.messages.length <= TRANSCRIPT_MESSAGE_LIMIT);
-    assert.ok(detail.fidelity.notes.some(n => n.includes("middle blocks omitted")));
-    check(`${id}: one mixed-content message retains latest beyond helper limits and aggregates all tools`, true);
+    check(`${id}: mixed-content message keeps all calls and the full long reply`, true);
   }
 
   const file = path.join(temp, "jcode.json");
@@ -144,7 +143,7 @@ try {
     db.run("BEGIN");
     try {
       for (let i = 0; i < 4100; i++) {
-        const text = i === 4099 ? marker : `synthetic ${i}`;
+        const text = i === 4099 ? payload + marker : `synthetic ${i}`;
         const key = `large-${String(i).padStart(5, "0")}`;
         if (id === "crush") db.run("INSERT INTO messages (id,session_id,role,parts,created_at,updated_at) VALUES (?,?,?,?,?,?)", [key, "crush-fake-1", "user", JSON.stringify([{ type: "text", data: { text } }]), 2000000000 + i, 2000000000 + i]);
         else {
@@ -156,7 +155,7 @@ try {
     } finally { db.close(); }
     for (const includeToolActivity of [false, true]) {
       const detail = await registry.get(id).getSession(id === "crush" ? "crush-fake-1" : "ses_fake_1", { includeToolActivity });
-      assert.ok(detail.messages.at(-1).text.includes(marker));
+      assert.equal(detail.messages.at(-1).text, payload + marker);
     }
     check(`${id}: paged details recover latest beyond former 4000-row limit`, true);
   }

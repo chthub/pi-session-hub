@@ -245,15 +245,10 @@ export function pushMessage(
   messages: PreviewMessage[],
   role: string,
   text: string,
-  maxPerRole = 1000,
   preserveFormatting = false,
 ): void {
   const clean = preserveFormatting ? cleanTranscriptText(text) : cleanText(text);
-  if (!clean) return;
-  if (messages.length >= maxPerRole * 2) return;
-  // Per-message cap. Long enough that real user prompts survive intact; the
-  // context builder applies the overall budget, not this.
-  messages.push({ role, text: clip(clean, 8000) });
+  if (clean) messages.push({ role, text: clean });
 }
 
 function parseToolInput(input: unknown): unknown {
@@ -276,7 +271,7 @@ function toolValue(value: unknown, locale: ToolLabelLocale): string {
       ? "[REDACTED]" : typeof item === "string" ? redact(item) : item, 2) ?? TOOL_LABELS[locale].missing);
 }
 
-export function pushToolCall(messages: PreviewMessage[], name: string, input: unknown, callId?: unknown, max = 4000, locale: ToolLabelLocale = "zh-CN"): void {
+export function pushToolCall(messages: PreviewMessage[], name: string, input: unknown, callId?: unknown, max = Infinity, locale: ToolLabelLocale = "zh-CN"): void {
   if (messages.length >= max) return;
   const args = parseToolInput(input);
   const labels = TOOL_LABELS[locale];
@@ -294,14 +289,14 @@ export function pushToolCall(messages: PreviewMessage[], name: string, input: un
     }
   }
   parts.push(`\n${labels.arguments}\n${toolValue(args, locale)}`);
-  messages.push({ role: "toolCall", text: clip(redact(parts.join("\n")), 8000), toolName: clip(redact(name), 200),
+  messages.push({ role: "toolCall", text: redact(parts.join("\n")), toolName: clip(redact(name), 200),
     ...(typeof callId === "string" && callId ? { toolCallId: clip(redact(callId), 200) } : {}) });
 }
 
-export function pushToolResult(messages: PreviewMessage[], output: unknown, name?: unknown, callId?: unknown, max = 4000, locale: ToolLabelLocale = "zh-CN"): void {
+export function pushToolResult(messages: PreviewMessage[], output: unknown, name?: unknown, callId?: unknown, max = Infinity, locale: ToolLabelLocale = "zh-CN"): void {
   if (messages.length >= max) return;
   const text = typeof output === "string" ? output : Array.isArray(output) ? contentToText(output) || toolValue(output, locale) : toolValue(output, locale);
-  messages.push({ role: "toolResult", text: clip(redact(text || TOOL_LABELS[locale].empty), 8000),
+  messages.push({ role: "toolResult", text: redact(text || TOOL_LABELS[locale].empty),
     ...(typeof name === "string" && name ? { toolName: clip(redact(name), 200) } : {}),
     ...(typeof callId === "string" && callId ? { toolCallId: clip(redact(callId), 200) } : {}) });
 }
@@ -309,13 +304,12 @@ export function pushToolResult(messages: PreviewMessage[], output: unknown, name
 /** Recover mixed text/call/result blocks in source order; never for indexing. */
 export function pushTranscriptBlocks(
   messages: PreviewMessage[], role: string, content: unknown,
-  opts: { preserveFormatting?: boolean; textLimit?: number; max?: number } = {},
+  opts: { preserveFormatting?: boolean; max?: number } = {},
   locale: ToolLabelLocale = "zh-CN",
 ): void {
-  const max = opts.max ?? 4000;
+  const max = opts.max ?? Infinity;
   const prose = (text: string) => {
-    const clean = opts.preserveFormatting ? cleanTranscriptText(text) : cleanText(text);
-    if (clean && messages.length < max) messages.push({ role, text: clip(clean, opts.textLimit ?? 4000) });
+    if (messages.length < max) pushMessage(messages, role, text, opts.preserveFormatting);
   };
   if (typeof content === "string") { prose(content); return; }
   if (!Array.isArray(content)) return;

@@ -12,7 +12,7 @@
 
 import path from "node:path";
 import { ScopedSearchText } from "./search-content.ts";
-import { readSessionJsonl, transcriptMessages, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
+import { readSessionJsonl, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
 import type { SessionRef } from "../core/types.ts";
 import type {
   DetectionResult,
@@ -161,7 +161,7 @@ export class ClaudeCodeAdapter implements SessionAdapter {
     let agentName: string | null = null;
     let model: string | null = null;
 
-    const messages = transcriptMessages(read.notes);
+    const messages: SessionDetail["messages"] = [];
     const searchAcc: string[] = [];
     const scopedSearch = new ScopedSearchText();
     const toolNames = toolCounter(read.notes);
@@ -244,7 +244,7 @@ export class ClaudeCodeAdapter implements SessionAdapter {
       if (role === "assistant") messageCount++;
 
       if (withMessages && includeToolActivity) {
-        pushTranscriptBlocks(messages, role, content, { preserveFormatting, max: Infinity }, locale);
+        pushTranscriptBlocks(messages, role, content, { preserveFormatting }, locale);
         continue;
       }
 
@@ -254,11 +254,11 @@ export class ClaudeCodeAdapter implements SessionAdapter {
         const t = proseOnly(content);
         if (t) addSearchText(searchAcc, role, t);
         if (t) {
-          const clean = clip(withMessages && preserveFormatting ? cleanTranscriptText(t) : cleanText(t), 4000);
+          const clean = withMessages && preserveFormatting ? cleanTranscriptText(t) : cleanText(t);
           if (clean) {
             if (withMessages) messages.push({ role, text: clean });
             else if (role === "user" && messages.length < 3) {
-              messages.push({ role, text: clean });
+              messages.push({ role, text: clip(clean, 160) });
             }
           }
         }

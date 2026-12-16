@@ -7,7 +7,7 @@
  */
 
 import type { Component } from "@earendil-works/pi-tui";
-import { Key, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Key, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { SessionDetail } from "../types.ts";
 import { HARNESS_LABEL, fidelityNote } from "../types.ts";
 import { badgeFor } from "./badges.ts";
@@ -217,7 +217,7 @@ export class TranscriptView implements Component {
           t.fg(color, m.role) +
           t.fg("dim", `   ${m.text.length} chars`),
       );
-      for (const line of wrap(m.text, Math.max(20, width - 9))) {
+      for (const line of wrapTextWithAnsi(m.text, Math.max(2, width - 9))) {
         out.push("       " + t.fg(m.role === "user" ? "text" : "muted", line));
       }
       out.push("");
@@ -229,7 +229,7 @@ export class TranscriptView implements Component {
           t.fg("warning", `${G_ARROW} showing ${messages.length} of ${this.detail.messageCount} messages`),
       );
       out.push(
-        " " + t.fg("dim", "   The source format or the reader's budget capped this transcript."),
+        " " + t.fg("dim", "   Some source records have no displayable text."),
       );
     }
     return out;
@@ -241,26 +241,4 @@ function pad(text: string, width: number): string {
   if (w === width) return text;
   if (w > width) return truncateToWidth(text, width);
   return text + " ".repeat(width - w);
-}
-
-function wrap(text: string, width: number): string[] {
-  const lines: string[] = [];
-  for (const paragraph of text.split("\n")) {
-    const words = paragraph.replace(/\s+/g, " ").trim().split(" ");
-    let current = "";
-    for (const word of words) {
-      if (current.length === 0) current = word;
-      else if (current.length + 1 + word.length <= width) current += " " + word;
-      else {
-        lines.push(current);
-        current = word;
-      }
-      while (current.length > width) {
-        lines.push(current.slice(0, width));
-        current = current.slice(width);
-      }
-    }
-    if (current) lines.push(current);
-  }
-  return lines;
 }

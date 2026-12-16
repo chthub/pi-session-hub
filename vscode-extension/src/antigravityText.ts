@@ -8,7 +8,6 @@ import { openReadOnly } from "../../src/sqlite.ts";
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
 const MAX_RECORD_BYTES = 16 * 1024 * 1024;
-const MAX_TEXT = 8 * 1024 * 1024;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 function* fields(bytes: Uint8Array, wanted: number): Generator<bigint | Uint8Array> {
@@ -95,11 +94,10 @@ export async function exportAntigravityText(copy: string, id: string, output: st
       model = text(blob(blob(last, 3), 28)) || text(blob(blob(last, 1), 21)) || undefined;
     } catch { /* Some versions omit generator metadata. */ }
     const steps: object[] = [];
-    let retained = 0;
     const query = `SELECT idx, step_type, CASE WHEN length(step_payload) <= ? THEN step_payload END AS payload
       FROM steps WHERE idx < ? AND step_format=0 AND NOT has_subtrajectory AND step_type IN (?, ?) ORDER BY idx DESC LIMIT 1`;
     let cursor = Number.MAX_SAFE_INTEGER;
-    for (let records = 0; records < 20000; records++) {
+    while (true) {
       const row = db.get<{ idx: number; step_type: number; payload: Uint8Array | null }>(
         query, [MAX_RECORD_BYTES, cursor, USER_INPUT, PLANNER_RESPONSE]);
       if (!row || !Number.isSafeInteger(row.idx) || row.idx >= cursor) break;
@@ -111,11 +109,8 @@ export async function exportAntigravityText(copy: string, id: string, output: st
         const user = type === USER_INPUT;
         const turn = blob(payload, user ? 19 : 20);
         if (!turn) continue;
-        const full = user ? userText(turn) : assistantText(turn);
-        if (!full.trim()) continue;
-        const prose = full.length > 8000 ? `${full.slice(0, 7999)}…` : full;
-        retained += prose.length;
-        if (retained > MAX_TEXT) break;
+        const prose = user ? userText(turn) : assistantText(turn);
+        if (!prose.trim()) continue;
         const metadata = { createdAt: timestamp(blob(blob(payload, 5), 1)) };
         steps.push(user ? { type: "CORTEX_STEP_TYPE_USER_INPUT", metadata, userInput: { userResponse: prose } }
           : { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", metadata, plannerResponse: { response: prose } });

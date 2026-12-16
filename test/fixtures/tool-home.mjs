@@ -5,14 +5,14 @@ import { buildWebHome } from "./web-home.mjs";
 const { openIndexDb } = await createJiti(import.meta.url).import("../../src/sqlite.ts");
 export const TOOL_COMMAND = "printf 'hello\\nworld'\nprintf 'done\\n'";
 export const TOOL_SECRET = "TOOL_SECRET_VALUE";
-const args = { command: TOOL_COMMAND, timeout: 17, env: { API_KEY: TOOL_SECRET } };
 const before = "tool test before call";
-const result = "tool test result $x$";
-const after = "tool test after result";
 const timestamp = "2026-01-01T00:01:00.000Z";
 function append(file, rows) { fs.appendFileSync(file, rows.map(row => JSON.stringify(row)).join("\n") + "\n"); }
 
-export async function buildToolHome(home) {
+export async function buildToolHome(home, suffix = "") {
+  const args = { command: TOOL_COMMAND, timeout: 17, env: { API_KEY: TOOL_SECRET }, ...(suffix && { extra: suffix }) };
+  const result = "tool test result $x$" + suffix;
+  const after = "tool test after result" + suffix;
   await buildWebHome(home);
   const uuid = "11111111-2222-3333-4444-555555555555";
   append(path.join(home, ".pi", "agent", "sessions", "--srv-work-acme-api--", `2026-01-01T00-00-00-000Z_${uuid}.jsonl`), [

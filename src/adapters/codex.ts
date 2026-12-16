@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadCodexHomes } from "../core/config.ts";
 import { ScopedSearchText } from "./search-content.ts";
-import { readSessionJsonl, transcriptMessages, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
+import { readSessionJsonl, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
 import type { SessionRef } from "../core/types.ts";
 import type {
   DetectionResult,
@@ -170,7 +170,7 @@ export class CodexAdapter implements SessionAdapter {
     let model: string | null = null;
     let cliVersion: string | null = null;
 
-    const messages = transcriptMessages(read.notes);
+    const messages: SessionDetail["messages"] = [];
     const searchAcc: string[] = [];
     const scopedSearch = new ScopedSearchText();
     const toolNames = toolCounter(read.notes);
@@ -241,13 +241,13 @@ export class CodexAdapter implements SessionAdapter {
 
       // Boilerplate-only turns (environment_context, skills_instructions) clean
       // down to an empty string. Keep them out of the preview and search body.
-      const clean = clip(withMessages && preserveFormatting ? cleanTranscriptText(prose) : cleanText(prose), 4000);
+      const clean = withMessages && preserveFormatting ? cleanTranscriptText(prose) : cleanText(prose);
       if (!clean) continue;
 
       if (withMessages) {
         messages.push({ role, text: clean });
       } else if (role === "user" && messages.length < 3) {
-        messages.push({ role, text: clean });
+        messages.push({ role, text: clip(clean, 160) });
       }
     }
 

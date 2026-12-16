@@ -7,7 +7,7 @@
 
 import path from "node:path";
 import { ScopedSearchText } from "./search-content.ts";
-import { readSessionJsonl, transcriptMessages, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
+import { readSessionJsonl, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
 import { PiEnvironmentDetector, defaultPiEnvironments, type PiEnvironment, type PiEnvironmentResolution } from "../core/pi-environment.ts";
 import { loadPiEnvironments } from "../core/config.ts";
 import type { SessionRef } from "../core/types.ts";
@@ -165,7 +165,7 @@ export class PiAdapter implements SessionAdapter {
     let name: string | null = null;
     let model: string | null = null;
 
-    const messages = transcriptMessages(read.notes);
+    const messages: SessionDetail["messages"] = [];
     const searchAcc: string[] = [];
     const scopedSearch = new ScopedSearchText();
     const toolNames = toolCounter(read.notes);
@@ -255,11 +255,11 @@ export class PiAdapter implements SessionAdapter {
       if (textPart) addSearchText(searchAcc, role, textPart);
       if (withMessages && includeToolActivity) {
         if (/tool|function/i.test(role)) pushToolResult(messages, msg.content, msg.toolName, msg.toolCallId ?? msg.tool_call_id, Infinity, locale);
-        else pushTranscriptBlocks(messages, role, msg.content, { preserveFormatting, textLimit: 8000, max: Infinity }, locale);
+        else pushTranscriptBlocks(messages, role, msg.content, { preserveFormatting }, locale);
       } else if (withMessages) {
-        if (textPart) pushMessage(messages, role, textPart, Infinity, preserveFormatting);
+        if (textPart) pushMessage(messages, role, textPart, preserveFormatting);
       } else if (role === "user" && messages.length < 3) {
-        if (textPart) pushMessage(messages, role, textPart, 3);
+        if (textPart) pushMessage(messages, role, textPart);
       }
     }
 

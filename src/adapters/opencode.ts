@@ -15,7 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ScopedSearchText } from "./search-content.ts";
-import { readSessionRows, transcriptMessages, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
+import { readSessionRows, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
 import type { SessionRef } from "../core/types.ts";
 import type {
   DetectionResult,
@@ -141,7 +141,7 @@ export class OpenCodeAdapter implements SessionAdapter {
       if (!row) return null;
 
       const notes = [TRANSCRIPT_FORMAT_NOTE, "SQLite detail read in bounded pages; concurrent edits are not a transactional snapshot"];
-      const messages = transcriptMessages(notes);
+      const messages: SessionDetail["messages"] = [];
       const toolNames = toolCounter(notes);
       const commands: string[] = [];
       let hasReasoning = false;
@@ -194,7 +194,7 @@ export class OpenCodeAdapter implements SessionAdapter {
           }
         }
         const t = opts.preserveFormatting ? cleanTranscriptText(o.text) : cleanText(o.text);
-        if (t) messages.push({ role, text: clip(t, 4000) });
+        if (t) messages.push({ role, text: t });
       }
 
       const sourceCount = db.get<{ n: number }>("select count(*) as n from message where session_id = ?", [nativeId])?.n ?? messages.length;

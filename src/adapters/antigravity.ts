@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import type { SessionRef } from "../core/types.ts";
 import { clip, cleanText, isDeniedPath, redact } from "../security.ts";
 import { emptyFidelity, type DetectionResult, type ExternalSession, type SessionDetail } from "../types.ts";
-import { readSessionJson, toolCounter, transcriptMessages, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
+import { readSessionJson, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
 import { ScopedSearchText } from "./search-content.ts";
 import type { ListOptions, NativeResumeAction, SessionAdapter, SessionReadOptions } from "./types.ts";
 import { addSearchText, deriveRepo, isoFromMs, listFileSessions, parseIso, probePath, pushCommand, pushMessage,
@@ -184,7 +184,7 @@ export class AntigravityAdapter implements SessionAdapter {
 
     const notes = ["Antigravity JSON: recovers text, planner tool calls and recorded shell activity; other step types and attachments may be omitted"];
     if (options) notes.push(TRANSCRIPT_FORMAT_NOTE);
-    const messages = transcriptMessages(notes);
+    const messages: SessionDetail["messages"] = [];
     const tools = toolCounter(notes);
     const commands: string[] = [];
     const search = new ScopedSearchText();
@@ -199,7 +199,7 @@ export class AntigravityAdapter implements SessionAdapter {
       messageCount++;
       search.add(role, text);
       addSearchText(prose, role, text);
-      if (options) pushMessage(messages, role, text, Infinity, options.preserveFormatting);
+      if (options) pushMessage(messages, role, text, options.preserveFormatting);
     };
     const addCall = (name: string, input: unknown, id?: unknown) => {
       const label = redact(name);

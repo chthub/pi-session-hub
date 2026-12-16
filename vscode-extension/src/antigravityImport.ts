@@ -148,7 +148,7 @@ export async function importAntigravity(home: string, force = false): Promise<An
         try {
           const before = await nativeState(file);
           if (!before) continue;
-          const stamp = createHash("sha256").update(`v2:${name}:${identity(commandStat)}:${before.fingerprint}`).digest("hex");
+          const stamp = createHash("sha256").update(`v3:${name}:${identity(commandStat)}:${before.fingerprint}`).digest("hex");
           const old = await regular(output);
           const stampFile = output + STAMP;
           const oldStamp = !force && old && await regular(stampFile);

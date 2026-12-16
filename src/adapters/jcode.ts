@@ -12,7 +12,7 @@
 
 import path from "node:path";
 import { ScopedSearchText } from "./search-content.ts";
-import { readSessionJson, transcriptMessages, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
+import { readSessionJson, toolCounter, TRANSCRIPT_FORMAT_NOTE } from "./reader.ts";
 import type { SessionRef } from "../core/types.ts";
 import type {
   DetectionResult,
@@ -130,7 +130,7 @@ export class JCodeAdapter implements SessionAdapter {
     const stat = safeStat(file);
     if (!stat) return null;
     const notes: string[] = withMessages ? [TRANSCRIPT_FORMAT_NOTE] : [];
-    const messages = transcriptMessages(notes);
+    const messages: SessionDetail["messages"] = [];
     const searchAcc: string[] = [];
     const scopedSearch = new ScopedSearchText();
     const toolNames = toolCounter(notes);
@@ -174,11 +174,11 @@ export class JCodeAdapter implements SessionAdapter {
       const joined = withMessages && preserveFormatting ? cleanTranscriptText(prose.join("\n")) : cleanText(prose.join("\n"));
       if (joined) addSearchText(searchAcc, role, joined);
       if (withMessages && includeToolActivity) {
-        pushTranscriptBlocks(messages, role, content, { preserveFormatting, max: Infinity }, locale);
+        pushTranscriptBlocks(messages, role, content, { preserveFormatting }, locale);
         return;
       }
       if (!withMessages && (role !== "user" || messages.length >= 3)) return;
-      if (joined) messages.push({ role, text: clip(joined, 4000) });
+      if (joined) messages.push({ role, text: withMessages ? joined : clip(joined, 160) });
     });
     // Callback output is never used when the enclosing JSON is invalid.
     if (!read) return null;
